@@ -21,10 +21,7 @@
 #include "modem_link.h"
 #include "radio_mode.h"
 
-#include <M17/M17Datatypes.hpp>
-#include <M17/M17FrameDecoder.hpp>
-#include <M17/M17FrameEncoder.hpp>
-#include <M17/M17LinkSetupFrame.hpp>
+#include <M17Wrap.hpp>   /* M17 frames and callsigns, on libm17 */
 
 #include "dsp_compat.h"
 

@@ -15,13 +15,19 @@ set -e
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$here/../../.."
 build="${BUILD:-$here/build_sim}"
-inc="-I$root/tools -I$root/modem -I$here/.. ${SHIM:+-I$SHIM}"
+inc="-I$root/tools -I$root/modem -I$here/.. -I$here/../m17wrap -I$here/../libm17 ${SHIM:+-I$SHIM}"
 types="${*:-mmdvm openmt openmths}"
 
 mkdir -p "$build"
 "$root/tools/test/mk_tools_real.sh" "$root/tools/tools.c" "$build/tools_real.c"
 
-m17src="$here/../M17/M17Callsign.cpp $here/../M17/M17DSP.cpp $here/../M17/M17FrameDecoder.cpp $here/../M17/M17FrameEncoder.cpp $here/../M17/M17LinkSetupFrame.cpp $here/../M17/M17Golay.cpp"
+m17src="$here/../m17wrap/M17Wrap.cpp $build/libm17.a"
+
+# libm17 (C), as an archive
+l17="$here/../libm17"
+mkdir -p "$build/l17"
+for f in $l17/m17.c $l17/*/*.c; do gcc -O1 -w -c -I"$l17" -o "$build/l17/$(echo "${f#$l17/}" | tr / _).o" "$f"; done
+rm -f "$build/libm17.a"; ar rcs "$build/libm17.a" "$build"/l17/*.o
 
 gcc -O1 -w -c -DSTUB_UC=M17 -DSTUB_LC=m17 -DSTUB_REAL_TOOLS $inc -o "$build/stub.o" "$root/tools/test/tools_stub.c"
 gcc -O1 -w -c $inc -o "$build/real.o" "$build/tools_real.c"

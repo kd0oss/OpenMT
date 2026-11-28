@@ -46,7 +46,7 @@ MainWindow::MainWindow(QWidget* parent) :
     host_(nullptr), modem_(nullptr), mode_(nullptr), nxBox_(nullptr), dmrBox_(nullptr), p25Box_(nullptr), p25Nac_(nullptr), p25Src_(nullptr), p25Dst_(nullptr), p25Group_(nullptr), ysfBox_(nullptr), ysfCall_(nullptr), ysfDest_(nullptr), ysfDgid_(nullptr), dstarBox_(nullptr), dstarCall_(nullptr), dstarSuffix_(nullptr), dstarUr_(nullptr), dstarRpt1_(nullptr), dstarRpt2_(nullptr), dstarMsg_(nullptr), m17Box_(nullptr), m17Call_(nullptr), m17Dest_(nullptr), m17Can_(nullptr), m17Filter_(nullptr), m17Meta_(nullptr), m17MsgTo_(nullptr), m17Msg_(nullptr), m17Send_(nullptr), fmBox_(nullptr), fmTxTone_(nullptr), fmToneLevel_(nullptr), fmDtmfLevel_(nullptr), fmDtmfHang_(nullptr), fmSquelch_(nullptr), fmRxTone_(nullptr), fmDelay_(nullptr), fmSquelchLevel_(nullptr), fmAuto_(nullptr), dmrCc_(nullptr),
     dmrSrc_(nullptr), dmrDst_(nullptr), dmrGroup_(nullptr), dmrOperation_(nullptr), dmrSlot_(nullptr), dmrTiming_(nullptr), ran_(nullptr), src_(nullptr), dst_(nullptr), group_(nullptr),
     ambeDev_(nullptr), ambeBaud_(nullptr), noVocoder_(nullptr), capture_(nullptr), invertRx_(nullptr), txLevel_(nullptr), rxLevel_(nullptr), spectrumPort_(nullptr), spectrumAuto_(nullptr), ambeChunk_(nullptr), ambeGap_(nullptr), layout_(nullptr), audioIn_(nullptr),
-    audioOut_(nullptr), rate_(nullptr), micGain_(nullptr), spkGain_(nullptr), connect_(nullptr), release_(nullptr), ptt_(nullptr), dtmf_(nullptr), dtmfPad_(nullptr),
+    audioOut_(nullptr), rate_(nullptr), micGain_(nullptr), spkGain_(nullptr), spkBass_(nullptr), spkTreble_(nullptr), connect_(nullptr), release_(nullptr), ptt_(nullptr), dtmf_(nullptr), dtmfPad_(nullptr),
     rxLed_(nullptr), txLed_(nullptr), heard_(nullptr), status_(nullptr), micMeter_(nullptr), spkMeter_(nullptr),
     log_(nullptr),
     audio_(new AudioIO(this)),
@@ -414,6 +414,18 @@ void MainWindow::buildUi()
     spkGain_ = new QSlider(Qt::Horizontal, so);
     spkGain_->setRange(0, 400);
     spkGain_->setValue(100);
+    spkBass_ = new QSlider(Qt::Horizontal, so);
+    spkBass_->setRange(-12, 12);
+    spkBass_->setValue(0);
+    spkBass_->setTickPosition(QSlider::TicksBelow);
+    spkBass_->setTickInterval(6);
+    spkBass_->setToolTip("Lifts or cuts the low tones of the received speech (below about 250 Hz), in dB. 0 is no change");
+    spkTreble_ = new QSlider(Qt::Horizontal, so);
+    spkTreble_->setRange(-12, 12);
+    spkTreble_->setValue(0);
+    spkTreble_->setTickPosition(QSlider::TicksBelow);
+    spkTreble_->setTickInterval(6);
+    spkTreble_->setToolTip("Lifts or cuts the high tones of the received speech (above about 2 kHz), in dB. 0 is no change");
     micMeter_ = new QProgressBar(so);
     micMeter_->setRange(0, 100);
     micMeter_->setTextVisible(false);
@@ -427,6 +439,8 @@ void MainWindow::buildUi()
     sf->addRow("", micMeter_);
     sf->addRow("Speaker gain %", spkGain_);
     sf->addRow("", spkMeter_);
+    sf->addRow("Speaker bass dB", spkBass_);
+    sf->addRow("Speaker treble dB", spkTreble_);
 
     /* the protocol settings stay on the Radio tab; the dongle, the sound card and the remote control have a tab each */
     QVBoxLayout* left = new QVBoxLayout;
@@ -554,6 +568,7 @@ void MainWindow::buildUi()
         tabs->addTab(page, names[i]);
     }
     setCentralWidget(tabs);
+    QObject::connect(tabs, SIGNAL(currentChanged(int)), this, SLOT(onTabChanged()));
 
     QObject::connect(mode_, SIGNAL(currentIndexChanged(int)), this, SLOT(onModeChanged()));
     QObject::connect(connect_, SIGNAL(clicked()), this, SLOT(onConnect()));
@@ -562,6 +577,8 @@ void MainWindow::buildUi()
     QObject::connect(ptt_, SIGNAL(released()), this, SLOT(onPttReleased()));
     QObject::connect(micGain_, SIGNAL(valueChanged(int)), this, SLOT(onGains()));
     QObject::connect(spkGain_, SIGNAL(valueChanged(int)), this, SLOT(onGains()));
+    QObject::connect(spkBass_, SIGNAL(valueChanged(int)), this, SLOT(onGains()));
+    QObject::connect(spkTreble_, SIGNAL(valueChanged(int)), this, SLOT(onGains()));
 }
 
 void MainWindow::loadSettings()
@@ -636,6 +653,8 @@ void MainWindow::loadSettings()
     rate_->setCurrentIndex(ri < 0 ? 0 : ri);
     micGain_->setValue(s.value("micGain", 100).toInt());
     spkGain_->setValue(s.value("spkGain", 100).toInt());
+    spkBass_->setValue(s.value("spkBass", 0).toInt());
+    spkTreble_->setValue(s.value("spkTreble", 0).toInt());
 }
 
 void MainWindow::saveSettings()
@@ -701,6 +720,8 @@ void MainWindow::saveSettings()
     s.setValue("rate", rate_->currentData().toInt());
     s.setValue("micGain", micGain_->value());
     s.setValue("spkGain", spkGain_->value());
+    s.setValue("spkBass", spkBass_->value());
+    s.setValue("spkTreble", spkTreble_->value());
     s.setValue("remoteEnabled", remoteEnable_->isChecked());
     s.setValue("remotePort", remotePort_->value());
     if (!remoteTokenRaw_.isEmpty())
@@ -962,6 +983,7 @@ void MainWindow::onGains()
 {
     audio_->setMicGain((float)micGain_->value() / 100.0F);
     audio_->setSpeakerGain((float)spkGain_->value() / 100.0F);
+    audio_->setTone(spkBass_->value(), spkTreble_->value());
 }
 
 void MainWindow::onRelease()
@@ -1027,10 +1049,54 @@ void MainWindow::resizeEvent(QResizeEvent* event)
         placeDtmfPad();
 }
 
+/* True for a widget that text is typed in.  A field that cannot be typed in (the token, the log) is not one. */
+static bool isTextInput(const QWidget* w)
+{
+    const QLineEdit* line = qobject_cast<const QLineEdit*>(w);
+    const QPlainTextEdit* text = qobject_cast<const QPlainTextEdit*>(w);
+    const QComboBox* combo = qobject_cast<const QComboBox*>(w);
+
+    return (line != nullptr && !line->isReadOnly()) ||
+           qobject_cast<const QAbstractSpinBox*>(w) != nullptr ||
+           (text != nullptr && !text->isReadOnly()) ||
+           (combo != nullptr && combo->isEditable());
+}
+
+/* True when the widget, or one it is part of (the text box inside a spin box, a combo box), is a text input */
+static bool inTextInput(const QWidget* w)
+{
+    for (; w != nullptr; w = w->parentWidget())
+    {
+        if (isTextInput(w))
+            return true;
+    }
+    return false;
+}
+
+/* Changing the tab moves the keyboard focus into the new page, onto its first field (a text box), and the space bar would then
+   type a space instead of keying the radio.  The focus is taken away again: a click on a field gives it back when it is wanted. */
+void MainWindow::onTabChanged()
+{
+    QWidget* focus = QApplication::focusWidget();
+
+    if (focus != nullptr)
+        focus->clearFocus();
+}
+
 /* The space bar is the push to talk key.  It is taken before the widget that has the focus gets it (a button or a check
    box would otherwise be pressed by it), except when text is being typed. */
 bool MainWindow::eventFilter(QObject* watched, QEvent* event)
 {
+    /* A click on anything that is not a text input (a label, a button that takes no focus, the background) leaves the focus in
+       the text box that had it, and the space bar would go on typing there.  The click takes the focus out of it. */
+    if (event->type() == QEvent::MouseButtonPress && QApplication::activeWindow() == this)
+    {
+        QWidget* clicked = qobject_cast<QWidget*>(watched);
+        QWidget* focus = QApplication::focusWidget();
+
+        if (clicked != nullptr && focus != nullptr && clicked->window() == this && inTextInput(focus) && !inTextInput(clicked))
+            focus->clearFocus();
+    }
     if ((event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) && QApplication::activeWindow() == this)
     {
         QKeyEvent* key = static_cast<QKeyEvent*>(event);
@@ -1052,11 +1118,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
             else
             {
                 QWidget* focus = QApplication::focusWidget();
-                bool typing = focus != nullptr && (qobject_cast<QLineEdit*>(focus) != nullptr ||
-                                                   qobject_cast<QAbstractSpinBox*>(focus) != nullptr ||
-                                                   qobject_cast<QPlainTextEdit*>(focus) != nullptr ||
-                                                   (qobject_cast<QComboBox*>(focus) != nullptr &&
-                                                    qobject_cast<QComboBox*>(focus)->isEditable()));
+                bool typing = inTextInput(focus);
 
                 if (spaceDown_)
                     return true;                /* a repeat of the key that is down */

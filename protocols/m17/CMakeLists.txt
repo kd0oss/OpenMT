@@ -36,6 +36,9 @@ target_link_libraries(m17_host PUBLIC PkgConfig::mariadb)
 #    )
 #endif()
 
+# libm17, the M17 Project's library (./libm17)
+include(${CMAKE_CURRENT_SOURCE_DIR}/libm17/libm17_sources.cmake)
+
 # Link the source files from the src/ directory to the target
 target_sources(m17_host PRIVATE
     ./m17_host.cpp
@@ -43,17 +46,16 @@ target_sources(m17_host PRIVATE
     ../../tools/string_builder.c
     ../../tools/RingBuffer.c
     ../../tools/ADF7021.c
-    ./M17/M17Callsign.cpp
-    ./M17/M17DSP.cpp
-    ./M17/M17FrameDecoder.cpp
-    ./M17/M17FrameEncoder.cpp
-    ./M17/M17LinkSetupFrame.cpp
-    ./M17/M17Golay.cpp
+    ./m17wrap/M17Wrap.cpp
+    ${LIBM17_SOURCES}
 )
+target_link_libraries(m17_host PUBLIC m)
 
 # Specify the directory where header files are located
 target_include_directories(m17_host PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/m17wrap
+    ${CMAKE_CURRENT_SOURCE_DIR}/libm17
     ../../tools
 )
 

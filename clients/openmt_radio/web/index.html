@@ -156,11 +156,11 @@ input[type=range]{width:100%}
 /* OpenMT Radio web client: protocol in REMOTE_PROTOCOL.md.  Everything the radio sends is put on the page as text (textContent),
    never as markup. */
 
-var LIVE = {micGain: 1, spkGain: 1, m17Meta: 1, m17MsgTo: 1};
+var LIVE = {micGain: 1, spkGain: 1, spkBass: 1, spkTreble: 1, m17Meta: 1, m17MsgTo: 1};
 var SECTIONS = [
     ["Connection", /^(host|modem|mode|layout)$/], ["NXDN", /^(ran|src|dst|group)$/], ["DMR", /^dmr/], ["P25", /^p25/], ["YSF", /^ysf/],
     ["D-STAR", /^dstar/], ["M17", /^m17/], ["FM", /^fm/], ["Vocoder", /^(ambe|noVocoder|capture|invertRx)/],
-    ["Audio and levels", /^(txLevel|rxLevel|spectrum|audioIn|audioOut|rate|micGain|spkGain)/]
+    ["Audio and levels", /^(txLevel|rxLevel|spectrum|audioIn|audioOut|rate|micGain|spkGain|spkBass|spkTreble)/]
 ];
 
 function $(id) { return document.getElementById(id); }

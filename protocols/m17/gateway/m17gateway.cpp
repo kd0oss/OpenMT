@@ -14,8 +14,8 @@
  *   You should have received a copy of the GNU General Public License     *
  *   along with this program; if not, see <http://www.gnu.org/licenses/>   *
  *                                                                         *
- *   This software makes use of M17 functions from OpenRTX (C).            *
- *   http://openrtx.org                                                    *
+ *   This software makes use of libm17, the M17 Project's M17 library (C).  *
+ *   https://github.com/M17-Project/libm17                                 *
  ***************************************************************************/
 
 #include <stdio.h>
@@ -47,22 +47,7 @@ extern "C" {
 #include <tools.h>
 }
 
-#include <M17/M17LinkSetupFrame.hpp>
-#include <M17/M17Datatypes.hpp>
-#include <M17/M17Callsign.hpp>
-#include <M17/M17PacketFrame.hpp>
-#include <M17/M17StreamFrame.hpp>
-#include <M17/M17FrameDecoder.hpp>
-#include <M17/M17FrameEncoder.hpp>
-#include <M17/M17Constants.hpp>
-#include <M17/Correlator.hpp>
-#include <M17/M17ConvolutionalEncoder.hpp>
-#include <M17/M17DSP.hpp>
-#include <M17/M17Golay.hpp>
-#include <M17/M17Interleaver.hpp>
-#include <M17/M17Prbs.hpp>
-#include <M17/M17Viterbi.hpp>
-#include <M17/Synchronizer.hpp>
+#include <M17Wrap.hpp>   /* M17 frames and callsigns, on libm17 */
 
 using namespace std;
 using namespace M17;

@@ -18,6 +18,8 @@
 
 #include "radio_engine.h"
 #include "resampler.h"
+#include "tone_control.h"
+#include <M17Wrap.hpp>   /* M17 frames and callsigns, on libm17 */
 #include "ambe_vocoder.h"
 
 extern "C"
@@ -1140,6 +1142,158 @@ static void testDstarLoopback()
     testDstarLoopbackWith(600U, 450, "dstar loopback, long preamble and noise");
 }
 
+/* The speaker's bass and treble: the gain at a few frequencies, no change at 0 dB, and the filter on real samples */
+static double toneDb(const openmt::ToneControl& t, double hz)
+{
+    return 20.0 * std::log10(t.response(hz));
+}
+
+static double toneMeasured(double bassDb, double trebleDb, double hz)
+{
+    openmt::ToneControl t;
+    const double rate = 48000.0;
+    std::vector<float> x(48000U);
+
+    t.configure(rate, bassDb, trebleDb);
+    for (size_t i = 0U; i < x.size(); i++)
+        x[i] = (float)(1000.0 * std::sin(2.0 * 3.14159265358979 * hz * (double)i / rate));
+    t.process(x.data(), x.size());
+
+    double sum = 0.0;
+
+    for (size_t i = 24000U; i < x.size(); i++)          /* the second half: the filter has settled; the level is the RMS, a peak can fall between samples */
+        sum += (double)x[i] * (double)x[i];
+
+    double amplitude = std::sqrt(2.0 * sum / (double)(x.size() - 24000U));
+
+    return 20.0 * std::log10(amplitude / 1000.0);
+}
+
+static void testToneControl()
+{
+    openmt::ToneControl t;
+
+    t.configure(48000.0, 0.0, 0.0);
+    CHECK(!t.active(), "tone: 0 dB and 0 dB is not a filter");
+    CHECK(std::fabs(t.response(1000.0) - 1.0) < 1e-12, "tone: no change at 0 dB");
+
+    std::vector<float> same(100U, 123.0F);
+
+    t.process(same.data(), same.size());
+    CHECK(same[0] == 123.0F && same[99] == 123.0F, "tone: samples pass unchanged at 0 dB");
+
+    t.configure(48000.0, 12.0, 0.0);
+    CHECK(t.active(), "tone: bass 12 dB is a filter");
+    CHECK(std::fabs(toneDb(t, 20.0) - 12.0) < 0.5, "tone: bass +12 dB at 20 Hz, got %.2f", toneDb(t, 20.0));
+    CHECK(std::fabs(toneDb(t, 250.0) - 6.0) < 0.5, "tone: bass +12 dB is half way at 250 Hz, got %.2f", toneDb(t, 250.0));
+    CHECK(std::fabs(toneDb(t, 5000.0)) < 0.5, "tone: bass +12 dB leaves 5 kHz alone, got %.2f", toneDb(t, 5000.0));
+    CHECK(std::fabs(toneDb(t, 1000.0)) < 3.0, "tone: bass +12 dB at 1 kHz is small, got %.2f", toneDb(t, 1000.0));
+
+    t.configure(48000.0, 0.0, -12.0);
+    CHECK(std::fabs(toneDb(t, 20000.0) + 12.0) < 0.5, "tone: treble -12 dB at 20 kHz, got %.2f", toneDb(t, 20000.0));
+    CHECK(std::fabs(toneDb(t, 2000.0) + 6.0) < 0.5, "tone: treble -12 dB is half way at 2 kHz, got %.2f", toneDb(t, 2000.0));
+    CHECK(std::fabs(toneDb(t, 100.0)) < 0.5, "tone: treble -12 dB leaves 100 Hz alone, got %.2f", toneDb(t, 100.0));
+
+    t.configure(48000.0, 30.0, -40.0);
+    CHECK(std::fabs(toneDb(t, 20.0) - 12.0) < 0.5, "tone: bass is limited to 12 dB, got %.2f", toneDb(t, 20.0));
+    CHECK(std::fabs(toneDb(t, 20000.0) + 12.0) < 0.5, "tone: treble is limited to -12 dB, got %.2f", toneDb(t, 20000.0));
+
+    /* real samples: the filter on a sine wave gives what the response says (also at the other sound card rates) */
+    /* what the response says and what the filter does to a sine wave must agree */
+    struct Case { double bass, treble, hz; };
+    static const Case cases[] = {{12.0, 0.0, 100.0}, {0.0, 9.0, 8000.0}, {-6.0, 6.0, 1000.0}, {6.0, -6.0, 3000.0}, {12.0, 12.0, 500.0}};
+
+    for (size_t i = 0U; i < sizeof(cases) / sizeof(cases[0]); i++)
+    {
+        openmt::ToneControl w;
+
+        w.configure(48000.0, cases[i].bass, cases[i].treble);
+
+        double expected = toneDb(w, cases[i].hz);
+        double m = toneMeasured(cases[i].bass, cases[i].treble, cases[i].hz);
+
+        CHECK(std::fabs(m - expected) < 0.3, "tone: bass %.0f treble %.0f at %.0f Hz: the sine gives %.2f dB, the response %.2f dB",
+              cases[i].bass, cases[i].treble, cases[i].hz, m, expected);
+    }
+    CHECK(toneMeasured(12.0, 0.0, 100.0) > 10.0, "tone: bass +12 dB lifts 100 Hz by more than 10 dB");
+    CHECK(toneMeasured(0.0, 9.0, 8000.0) > 8.0, "tone: treble +9 dB lifts 8 kHz by more than 8 dB");
+
+    for (double rate = 8000.0; rate <= 48000.0; rate *= 2.0)
+    {
+        if (rate == 32000.0)
+            continue;
+
+        openmt::ToneControl u;
+
+        u.configure(rate, 12.0, 12.0);
+        CHECK(std::isfinite(u.response(1000.0)) && u.response(1000.0) > 0.0, "tone: a usable filter at %.0f Hz", rate);
+    }
+
+    /* turning the control off and on again does not leave an old state behind */
+    openmt::ToneControl v;
+    std::vector<float> loud(480U, 20000.0F);
+
+    v.configure(48000.0, 12.0, 12.0);
+    v.process(loud.data(), loud.size());
+    v.configure(48000.0, 0.0, 0.0);
+    v.configure(48000.0, 6.0, 0.0);
+
+    std::vector<float> quiet(480U, 0.0F);
+
+    v.process(quiet.data(), quiet.size());
+    CHECK(std::fabs(quiet[0]) < 1.0F, "tone: no leftover of the old audio, got %.2f", (double)quiet[0]);
+}
+
+static void testM17Destinations()
+{
+    struct { const char* typed; const char* name; } names[] = {
+        { "ALL", "ALL" }, { "all", "ALL" }, { "@ALL", "ALL" }, { "@all", "ALL" }, { " All ", "ALL" }, { "", "ALL" },
+        { "PARROT", "@PARROT" }, { "parrot", "@PARROT" }, { "@PARROT", "@PARROT" }, { "@parrot", "@PARROT" },
+        { "n0call", "N0CALL" }, { "KD0OSS-1", "KD0OSS-1" }
+    };
+
+    for (size_t i = 0U; i < sizeof(names) / sizeof(names[0]); i++)
+        CHECK(openmt::M17Mode::destinationName(names[i].typed) == names[i].name, "m17 destination '%s' goes out as '%s' (got '%s')",
+              names[i].typed, names[i].name, openmt::M17Mode::destinationName(names[i].typed).c_str());
+
+    /* the bytes: broadcast is all ones, @PARROT is the base 40 address with the '@' as a blank, other names as ever */
+    const char* all[] = { "ALL", "@ALL", "all", "@all" };
+
+    for (size_t i = 0U; i < 4U; i++)
+    {
+        M17::M17LinkSetupFrame lsf;
+
+        lsf.setSource("N0CALL");
+        openmt::M17Mode::setDestination(lsf, all[i]);
+
+        const uint8_t* d = lsf.getData();
+        bool ones = true;
+
+        for (int k = 0; k < 6; k++)
+            ones = ones && d[k] == 0xFFU;
+        CHECK(ones, "m17 destination %s is the broadcast address FF FF FF FF FF FF", all[i]);
+    }
+
+    const char* parrot[] = { "PARROT", "@PARROT", "parrot" };
+
+    for (size_t i = 0U; i < 3U; i++)
+    {
+        M17::M17LinkSetupFrame lsf;
+        M17::call_t want;
+
+        M17::encode_callsign("@PARROT", want);
+        openmt::M17Mode::setDestination(lsf, parrot[i]);
+        CHECK(std::memcmp(lsf.getData(), want.data(), 6U) == 0, "m17 destination %s is the address of @PARROT", parrot[i]);
+    }
+
+    M17::M17LinkSetupFrame lsf;
+    M17::call_t want;
+
+    M17::encode_callsign("N0CALL", want);
+    openmt::M17Mode::setDestination(lsf, "n0call");
+    CHECK(std::memcmp(lsf.getData(), want.data(), 6U) == 0, "m17 destination n0call is the address of N0CALL");
+}
+
 static void testM17Loopback()
 {
     FakeHost host;
@@ -1991,11 +2145,13 @@ int main(int argc, char** argv)
         return failures ? 1 : 0;
     }
     testResampler();
+    testToneControl();
     testNxdnLoopback();
     testDmrLoopback();
     testP25Loopback();
     testYsfLoopback();
     testDstarLoopback();
+    testM17Destinations();
     testM17Loopback();
     testM17Text();
     testFmLoopback();

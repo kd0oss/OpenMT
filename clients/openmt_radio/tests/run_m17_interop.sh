@@ -12,8 +12,13 @@ tool="$(cd "$1" && pwd)/m17_interop_tool"
 work="${WORK:-/tmp/m17_interop}"
 mkdir -p "$work"
 msrc="$root/protocols/m17"
-inc="-I$root/tools -I$root/tools/test -I$root/modem -I$msrc ${SHIM:+-I$SHIM}"
-lib="$msrc/M17/M17Callsign.cpp $msrc/M17/M17DSP.cpp $msrc/M17/M17FrameDecoder.cpp $msrc/M17/M17FrameEncoder.cpp $msrc/M17/M17LinkSetupFrame.cpp $msrc/M17/M17Golay.cpp"
+inc="-I$root/tools -I$root/tools/test -I$root/modem -I$msrc -I$msrc/m17wrap -I$msrc/libm17 ${SHIM:+-I$SHIM}"
+# libm17 (C) as an archive, and the wrapper the M17 code calls it through
+l17="$msrc/libm17"
+mkdir -p "$work/l17"
+for f in $l17/m17.c $l17/*/*.c; do gcc -O1 -w -c -I"$l17" -o "$work/l17/$(echo "${f#$l17/}" | tr / _).o" "$f"; done
+rm -f "$work/libm17.a"; ar rcs "$work/libm17.a" "$work"/l17/*.o
+lib="$msrc/m17wrap/M17Wrap.cpp $work/libm17.a"
 
 "$root/tools/test/mk_tools_real.sh" "$root/tools/tools.c" "$work/tools_real.c"
 gcc -O1 -w -c -DSTUB_UC=M17 -DSTUB_LC=m17 -DSTUB_REAL_TOOLS $inc -o "$work/stub.o" "$root/tools/test/tools_stub.c"

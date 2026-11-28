@@ -1976,6 +1976,7 @@ async function manageDelete()
     return;
   }
   if (!confirm("Delete " + res.count + " record(s) older than " + date + " from the " + table + " table?\n\n" +
+               (table == "history" ? "The GPS positions and SMS messages of those calls are deleted with them.\n\n" : "") +
                "This covers all modems, and cannot be undone."))
     return;
 
@@ -1992,7 +1993,10 @@ async function manageDelete()
     alert(res.error);
     return;
   }
-  alert("Deleted " + res.deleted + " record(s).");
+  var msg = "Deleted " + res.deleted + " record(s).";
+  if (table == "history")
+    msg += "\nGPS records deleted: " + (res.gps_deleted || 0) + "\nSMS messages deleted: " + (res.sms_messages_deleted || 0);
+  alert(msg);
   managePage = 0;
   manageReload();
 }

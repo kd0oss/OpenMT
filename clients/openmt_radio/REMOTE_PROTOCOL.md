@@ -87,7 +87,7 @@ connected or failed).
 s text (a number is accepted for text). Values outside what a control of the window allows are clamped by the window; a value a
 combo box does not have (`mode`, `rate`, `audioIn` ...) is refused: `get_options` lists the choices.
 
-`live` settings can change while connected: `micGain`, `spkGain` (percent, 0 to 400), `m17Meta`, `m17MsgTo`. All the others need
+`live` settings can change while connected: `micGain`, `spkGain` (percent, 0 to 400), `spkBass`, `spkTreble` (dB, -12 to 12), `m17Meta`, `m17MsgTo`. All the others need
 `disconnect` first.
 
 ```
@@ -101,7 +101,7 @@ m17Call s, m17Dest s, m17Can i, m17Filter i, m17Meta s (live), m17MsgTo s (live)
 fmTxTone d, fmToneLevel d, fmDtmfLevel d, fmDtmfHang i, fmSquelch i, fmRxTone d, fmDelay i, fmSquelchLevel d, fmAuto b
 ambeDevice s, ambeBaud s, ambeChunk i, ambeGap i, noVocoder b, capture b, invertRx b
 txLevel i, rxLevel i, spectrumPort i, spectrumAuto b
-audioIn s, audioOut s, rate i, micGain i (live), spkGain i (live)
+audioIn s, audioOut s, rate i, micGain i (live), spkGain i (live), spkBass i (live), spkTreble i (live)
 ```
 
 The remote control's own settings (on, port, token) are not among them: a client cannot read the token or turn the remote control off.

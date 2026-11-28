@@ -820,10 +820,25 @@ if ($command == "deleteOlder")
         else
         {
             $limit = $before." 00:00:00";
+            $extra = array();
+
+            if ($table === 'history')
+            {
+                /* The GPS position and the SMS message of a call have the id of its history record, so they go with it.  They
+                   are deleted first, while the history rows that select them are still there. */
+                foreach (array('gps', 'sms_messages') as $child)
+                {
+                    $cs = mysqli_prepare($mysql, "DELETE FROM modem_host.`".$child."` WHERE id IN (SELECT id FROM modem_host.history WHERE `datetime` < ?)");
+                    mysqli_stmt_bind_param($cs, "s", $limit);
+                    if (mysqli_stmt_execute($cs))
+                        $extra[$child.'_deleted'] = mysqli_stmt_affected_rows($cs);
+                    mysqli_stmt_close($cs);
+                }
+            }
             $stmt = mysqli_prepare($mysql, "DELETE FROM modem_host.`".$table."` WHERE ".manage_quote($col)." < ?");
             mysqli_stmt_bind_param($stmt, "s", $limit);
             if (mysqli_stmt_execute($stmt))
-                echo json_encode(array('deleted' => mysqli_stmt_affected_rows($stmt)));
+                echo json_encode(array_merge(array('deleted' => mysqli_stmt_affected_rows($stmt)), $extra));
             else
                 echo json_encode(array('error' => 'Delete failed: '.mysqli_stmt_error($stmt)));
             mysqli_stmt_close($stmt);

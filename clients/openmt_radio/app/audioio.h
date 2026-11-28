@@ -16,6 +16,7 @@
 #include <cstdint>
 
 #include "../core/resampler.h"
+#include "../core/tone_control.h"
 
 class QIODevice;
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
@@ -47,6 +48,9 @@ public:
     void setMicGain(float gain);
     void setSpeakerGain(float gain);
 
+    /* Bass and treble of the speaker in dB (plus and minus 12, 0 is no change) */
+    void setTone(int bassDb, int trebleDb);
+
 signals:
     /* Microphone speech, 8 kHz, about every 20 ms; level is the peak 0 - 1 of the block */
     void micAudio(const QVector<qint16>& pcm, float level);
@@ -74,6 +78,9 @@ private:
     QByteArray                            pending_;       /* converted, not yet accepted by the sound card */
     float                                 micGain_;
     float                                 spkGain_;
+    openmt::ToneControl                   tone_;
+    int                                   bassDb_;
+    int                                   trebleDb_;
     bool                                  running_;
     bool                                  playing_;       /* false while the jitter buffer fills */
     int                                   idleTicks_;     /* ticks since speech last arrived */

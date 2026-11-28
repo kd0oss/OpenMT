@@ -38,10 +38,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#include <M17/M17Datatypes.hpp>
-#include <M17/M17FrameDecoder.hpp>
-#include <M17/M17FrameEncoder.hpp>
-#include <M17/M17LinkSetupFrame.hpp>
+#include <M17Wrap.hpp>   /* M17 frames and callsigns, on libm17 */
 
 extern "C"
 {

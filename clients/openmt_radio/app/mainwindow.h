@@ -74,6 +74,7 @@ private slots:
     void onDmrOperation();
     void onRemoteChanged();
     void onRemoteNewToken();
+    void onTabChanged();
     void refreshRemoteInfo();
 
 private:
@@ -153,6 +154,8 @@ private:
     QComboBox*      rate_;
     QSlider*        micGain_;
     QSlider*        spkGain_;
+    QSlider*        spkBass_;
+    QSlider*        spkTreble_;
     QPushButton*    connect_;
     QPushButton*    release_;
     QPushButton*    ptt_;

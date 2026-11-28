@@ -26,7 +26,7 @@ static const SettingDef gSettings[] =
     {"noVocoder", 'b', false}, {"capture", 'b', false}, {"invertRx", 'b', false},
     {"txLevel", 'i', false}, {"rxLevel", 'i', false}, {"spectrumPort", 'i', false}, {"spectrumAuto", 'b', false},
     {"audioIn", 's', false}, {"audioOut", 's', false}, {"rate", 'i', false},
-    {"micGain", 'i', true}, {"spkGain", 'i', true}
+    {"micGain", 'i', true}, {"spkGain", 'i', true}, {"spkBass", 'i', true}, {"spkTreble", 'i', true}
 };
 
 const SettingDef* remoteSettingTable(size_t& count)

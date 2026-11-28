@@ -53,9 +53,9 @@ public final class MainActivity extends Activity implements RadioService.Ui
         { "Connection", "^(host|modem|mode|layout)$" }, { "NXDN", "^(ran|src|dst|group)$" }, { "DMR", "^dmr.*" }, { "P25", "^p25.*" },
         { "YSF", "^ysf.*" }, { "D-STAR", "^dstar.*" }, { "M17", "^m17.*" }, { "FM", "^fm.*" },
         { "Vocoder", "^(ambe|noVocoder|capture|invertRx).*" },
-        { "Audio and levels", "^(txLevel|rxLevel|spectrum|audioIn|audioOut|rate|micGain|spkGain).*" }
+        { "Audio and levels", "^(txLevel|rxLevel|spectrum|audioIn|audioOut|rate|micGain|spkGain|spkBass|spkTreble).*" }
     };
-    private static final String LIVE = ",micGain,spkGain,m17Meta,m17MsgTo,";
+    private static final String LIVE = ",micGain,spkGain,spkBass,spkTreble,m17Meta,m17MsgTo,";
 
     private Prefs prefs;
     private final Handler handler = new Handler(Looper.getMainLooper());

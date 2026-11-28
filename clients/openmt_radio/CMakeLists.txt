@@ -48,12 +48,16 @@ target_include_directories(openmt_repo_c PUBLIC
 target_link_libraries(openmt_repo_c PUBLIC m)
 
 file(GLOB IMBE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imbe_vocoder/*.cc)
+# libm17, the M17 Project's M17 library (used through protocols/m17/m17wrap)
+include(${OPENMT_ROOT}/protocols/m17/libm17/libm17_sources.cmake)
+
 add_library(openmt_radio_core STATIC
     ${IMBE_SOURCES}
     core/modem_link.cpp
     core/null_vocoder.cpp
     core/ambe_vocoder.cpp
     core/resampler.cpp
+    core/tone_control.cpp
     core/nxdn_mode.cpp
     core/dmr_mode.cpp
     core/p25_mode.cpp
@@ -65,16 +69,13 @@ add_library(openmt_radio_core STATIC
     core/rf_monitor.cpp
     core/iq_monitor.cpp
     core/rf_spectrum.cpp
-    ${OPENMT_ROOT}/protocols/m17/M17/M17Callsign.cpp
-    ${OPENMT_ROOT}/protocols/m17/M17/M17FrameDecoder.cpp
-    ${OPENMT_ROOT}/protocols/m17/M17/M17FrameEncoder.cpp
-    ${OPENMT_ROOT}/protocols/m17/M17/M17LinkSetupFrame.cpp
-    ${OPENMT_ROOT}/protocols/m17/M17/M17Golay.cpp
+    ${OPENMT_ROOT}/protocols/m17/m17wrap/M17Wrap.cpp
+    ${LIBM17_SOURCES}
     core/radio_engine.cpp
     core/remote_json.cpp
     core/remote_settings.cpp
 )
-target_include_directories(openmt_radio_core PUBLIC core third_party/imbe_vocoder ${OPENMT_ROOT}/protocols/m17 ${OPENMT_ROOT}/tools)
+target_include_directories(openmt_radio_core PUBLIC core third_party/imbe_vocoder ${OPENMT_ROOT}/protocols/m17/m17wrap ${OPENMT_ROOT}/protocols/m17/libm17 ${OPENMT_ROOT}/tools)
 target_link_libraries(openmt_radio_core PUBLIC openmt_repo_c Threads::Threads ${CMAKE_DL_LIBS})
 
 # The remote control server (WebSocket over TLS) needs OpenSSL.  Without it the program is built without the remote control.

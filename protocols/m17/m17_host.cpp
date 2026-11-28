@@ -14,8 +14,8 @@
  *   You should have received a copy of the GNU General Public License     *
  *   along with this program; if not, see <http://www.gnu.org/licenses/>   *
  *                                                                         *
- *   This software makes use of M17 functions from OpenRTX (C).            *
- *   http://openrtx.org                                                    *
+ *   This software makes use of libm17, the M17 Project's M17 library (C).  *
+ *   https://github.com/M17-Project/libm17                                 *
  ***************************************************************************/
 
 #include <stdio.h>
@@ -43,22 +43,7 @@
 #include <arpa/inet.h>
 #include <netdb.h>
 
-#include <M17/M17LinkSetupFrame.hpp>
-#include <M17/M17Datatypes.hpp>
-#include <M17/M17Callsign.hpp>
-#include <M17/M17PacketFrame.hpp>
-#include <M17/M17StreamFrame.hpp>
-#include <M17/M17FrameDecoder.hpp>
-#include <M17/M17FrameEncoder.hpp>
-#include <M17/M17Constants.hpp>
-#include <M17/Correlator.hpp>
-#include <M17/M17ConvolutionalEncoder.hpp>
-#include <M17/M17DSP.hpp>
-#include <M17/M17Golay.hpp>
-#include <M17/M17Interleaver.hpp>
-#include <M17/M17Prbs.hpp>
-#include <M17/M17Viterbi.hpp>
-#include <M17/Synchronizer.hpp>
+#include <M17Wrap.hpp>   /* M17 frames and callsigns, on libm17 */
 
 extern "C" {
 #include <tools.h>
@@ -845,22 +830,18 @@ void decodeFrame(const char* type, uint8_t* buffer, uint8_t length, bool isNet)
                 }
                 else
                 {
-                    float    ltm = 90.0f / 8388607.0f;
-                    float    lgm = 180.0f / 8388607.0f;
-                    uint8_t  data_source = (meta.raw_data[0] & 0xf0) >> 4;
-                    uint8_t  station_type = meta.raw_data[0] & 0x0f;
-                    uint8_t  validity = (meta.raw_data[1] & 0xf0) >> 4;
-                    uint8_t  radius = (meta.raw_data[1] & 0x0e) >> 1;
-                    uint16_t bearing = ((meta.raw_data[1] & 01) << 8) + meta.raw_data[2];
-                    int32_t  lat = (meta.raw_data[3] << 16) + (meta.raw_data[4] << 8) + meta.raw_data[5];
-                    int32_t  lon = (meta.raw_data[6] << 16) + (meta.raw_data[7] << 8) + meta.raw_data[8];
-                    uint16_t altitude = (((meta.raw_data[9] << 8) + meta.raw_data[10]) * 0.5f) - 500;
-                    uint16_t speed = ((meta.raw_data[11] << 4) + ((meta.raw_data[12] & 0xf0) >> 4)) * 0.5f;
-                    float    latitude = lat * ltm;
-                    float    longitude = (lon * lgm) - 360.0f;
-                    //    if (debugM)
-                    fprintf(stderr, "Lat: %f  Lon: %f  Alt: %d\n", latitude, longitude, altitude);
-                    sprintf(gps, "%f %f %d %d %d", latitude, longitude, altitude, bearing, speed);
+                    float    latitude, longitude, altitude, speed;
+                    uint16_t bearing;
+                    uint8_t  validity;
+
+                    /* libm17 reads the position: the signs of south and west come out right, which they did not here */
+                    if (rx_lsf.getPosition(latitude, longitude, validity, altitude, bearing, speed) &&
+                        (validity & GNSS_LAT_LON_VALID))
+                    {
+                        if (debugM)
+                            fprintf(stderr, "Lat: %f  Lon: %f  Alt: %d\n", latitude, longitude, (int)altitude);
+                        sprintf(gps, "%f %f %d %d %d", latitude, longitude, (int)altitude, (int)bearing, (int)speed);
+                    }
                     gpsFound = false;
                 }
                 voiceFrameCnt++;

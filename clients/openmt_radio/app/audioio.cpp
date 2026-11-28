@@ -36,6 +36,8 @@ AudioIO::AudioIO(QObject* parent) :
     pending_(),
     micGain_(1.0F),
     spkGain_(1.0F),
+    bassDb_(0),
+    trebleDb_(0),
     running_(false),
     playing_(false),
     idleTicks_(0)
@@ -92,6 +94,8 @@ bool AudioIO::start(const QString& inName, const QString& outName, unsigned int 
     factor_ = rate / 8000U;
     dec_.reset(new openmt::Decimator(factor_));
     interp_.reset(new openmt::Interpolator(factor_));
+    tone_.configure((double)rate, (double)bassDb_, (double)trebleDb_);
+    tone_.reset();
 
     QAudioFormat format;
     format.setSampleRate((int)rate);
@@ -219,6 +223,13 @@ void AudioIO::setSpeakerGain(float gain)
     spkGain_ = gain;
 }
 
+void AudioIO::setTone(int bassDb, int trebleDb)
+{
+    bassDb_   = bassDb;
+    trebleDb_ = trebleDb;
+    tone_.configure((double)(factor_ * 8000U), (double)bassDb, (double)trebleDb);
+}
+
 void AudioIO::play(const int16_t* pcm8k, size_t count)
 {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -279,10 +290,15 @@ void AudioIO::tick()
         std::vector<int16_t> up;
         interp_->process(speech.data(), speech.size(), up);
 
+        /* bass and treble, then the gain; the filter works on floats so that a boost cannot wrap round */
+        std::vector<float> tone(up.begin(), up.end());
+
+        tone_.process(tone.data(), tone.size());
+
         float peak = 0.0F;
         for (size_t i = 0U; i < up.size(); i++)
         {
-            up[i] = clip16((float)up[i] * spkGain_);
+            up[i] = clip16(tone[i] * spkGain_);
             peak = std::max(peak, std::fabs((float)up[i]) / 32768.0F);
         }
         pending_.append(reinterpret_cast<const char*>(up.data()), (int)(up.size() * sizeof(int16_t)));
