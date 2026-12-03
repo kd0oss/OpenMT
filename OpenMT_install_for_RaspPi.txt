@@ -44,7 +44,7 @@ sudo apt install libasound2-dev   # SX1255 bridge (ALSA audio)
 
 # NOTE: if cmake says it cannot find "mariadb", also install libmariadb-dev.
 
-git clone https://github.com/kd0oss/OpenMT.git
+git clone --recurse-submodules https://github.com/kd0oss/OpenMT.git
 
 # Set mariadb server to bind to all network interfaces.
 
