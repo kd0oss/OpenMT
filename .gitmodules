@@ -1,0 +1,3 @@
+[submodule "protocols/m17/libm17"]
+	path = protocols/m17/libm17
+	url = https://github.com/M17-Project/libm17
