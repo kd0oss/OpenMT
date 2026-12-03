@@ -37,7 +37,7 @@ target_link_libraries(m17_host PUBLIC PkgConfig::mariadb)
 #endif()
 
 # libm17, the M17 Project's library (./libm17)
-include(${CMAKE_CURRENT_SOURCE_DIR}/libm17/libm17_sources.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/libm17_sources.cmake)
 
 # Link the source files from the src/ directory to the target
 target_sources(m17_host PRIVATE
