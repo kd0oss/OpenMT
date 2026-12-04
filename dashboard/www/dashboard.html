@@ -3962,7 +3962,6 @@ async function saveAuth()
   var newUsername = document.getElementById('username').value;
   var newPassword = document.getElementById('password').value;
   var newRPassword = document.getElementById('rpassword').value;
-  var moduleName = "main";
 
   if (newPassword != newRPassword)
   {
@@ -3974,26 +3973,32 @@ async function saveAuth()
     alert("Password cannot be blank.");
     return;
   }
+  if (newPassword.length < 8)
+  {
+    alert("The password must be at least 8 characters.");
+    return;
+  }
+  if (newUsername.length < 4 || newUsername.length > 10)
+  {
+    alert("The user name must be 4 to 10 characters.");
+    return;
+  }
 
   var formData = new FormData();
   formData.append('username', newUsername);
   formData.append('passwd', newPassword);
-  formData.append('modem_name', modemName);
-  formData.append('moduleName', moduleName);
 
-  var resp = await fetch("data_query.php?command=saveGeneral", {
-    method: 'POST',
-    body: formData
-  });
-  if (!resp.ok) return;
-  var tmp = await resp.text();
-  if (tmp != "success")
-    alert(tmp);
-  else
+  var r = await manageFetch("data_query.php?command=changeAuth", { method: 'POST', headers: { 'X-OpenMT': '1' }, body: formData });
+  if (!r)
+    return;
+  if (r.error)
   {
-    getConfig();
-    alert("Saved successfully.");
+    alert(r.error);
+    return;
   }
+  document.getElementById('password').value = '';
+  document.getElementById('rpassword').value = '';
+  alert("User name and password changed.");
 }
 
 /* Load reflector list for give mode type and add to drop down */
@@ -4631,7 +4636,7 @@ class="lg-wave lg-wa" stroke-width="1.4" stroke-dasharray="2 3"/>
 <button class='genSaveButton' onclick='saveGeneral()'>Save</button>
 <span class='settingsauth'>
 <label for='username'>User:</label>
-<input id='username' type='text' value='admin' size='20' minlength='4' maxlength='20'>
+<input id='username' type='text' value='admin' size='20' minlength='4' maxlength='10'>
 <br><br>
 <label for='password'>Password:</label>
 <input id='password' type='password' size='20' minlength='8' maxlength='40'>

@@ -210,11 +210,60 @@ if ($command == "auth")
     {
         session_start();                      /* the Manage Data commands check this on the server */
         $_SESSION['openmt_auth'] = true;
+        $_SESSION['openmt_user'] = $user;     /* so that changeAuth knows whose row to change */
         echo "authpassed";
     }
     else
         echo "authfailed";
     mysqli_stmt_close($stmt);
+}
+else
+if ($command == "changeAuth")
+{
+    /* Changes the user name and password of the logged in dashboard user (table modem_host.auth).  The values are
+       written the way the login reads them (htmlspecialchars, PASSWORD()).  POST and the custom header are required
+       so that another web site cannot send this request for a logged in person. */
+    global $mysql;
+    manage_require_auth();
+    header('Content-Type: application/json');
+
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST' || ($_SERVER['HTTP_X_OPENMT'] ?? '') !== '1')
+    {
+        echo json_encode(array('error' => 'Invalid request'));
+    }
+    else
+    {
+        session_start();
+        $current = $_SESSION['openmt_user'] ?? '';
+        session_write_close();
+
+        $newUser = htmlspecialchars((string)($_POST['username'] ?? ''));
+        $newPass = htmlspecialchars((string)($_POST['passwd'] ?? ''));
+
+        if ($current === '')
+            echo json_encode(array('error' => 'Please log out and log in again, then change the password.'));
+        else
+        if (strlen($newUser) < 4 || strlen($newUser) > 10)
+            echo json_encode(array('error' => 'The user name must be 4 to 10 characters.'));
+        else
+        if (strlen($newPass) < 8 || strlen($newPass) > 40)
+            echo json_encode(array('error' => 'The password must be 8 to 40 characters.'));
+        else
+        {
+            $stmt = mysqli_prepare($mysql, "UPDATE modem_host.auth SET username = ?, password = PASSWORD(?) WHERE username = ?");
+            mysqli_stmt_bind_param($stmt, "sss", $newUser, $newPass, $current);
+            if (mysqli_stmt_execute($stmt) && mysqli_stmt_affected_rows($stmt) > 0)
+            {
+                session_start();
+                $_SESSION['openmt_user'] = $newUser;
+                session_write_close();
+                echo json_encode(array('ok' => true));
+            }
+            else
+                echo json_encode(array('error' => 'The password was not changed.'));
+            mysqli_stmt_close($stmt);
+        }
+    }
 }
 else
 if ($command == "getModemConfig")
