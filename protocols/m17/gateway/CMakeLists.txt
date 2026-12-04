@@ -15,7 +15,7 @@ add_executable(m17_gateway)
 target_link_libraries(m17_gateway PUBLIC PkgConfig::mariadb)
 
 # libm17, the M17 Project's library (../libm17)
-include(${CMAKE_CURRENT_SOURCE_DIR}/../libm17/libm17_sources.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/../libm17_sources.cmake)
 
 # Link the source files from the src/ directory to the target
 target_sources(m17_gateway PRIVATE
