@@ -8,7 +8,7 @@ Created by Rick KD0OSS
   sudo cp ../modem-host.service.d/hackrf.conf /etc/systemd/system/modem-host.service.d/
   sudo systemctl daemon-reload
   sudo systemctl enable --now hackrf-bridge
-  mysql -u root -p modem_host < db/openmt.sql (adds the bridge to the dashboard Services tab)
+  mysql -u openmt -p modem_host < db/openmt.sql (adds the bridge to the dashboard Services tab)
 
 Check:  journalctl -u hackrf-bridge -f      (shows "settings changed", "RX gains", and the HackRF start)
         hackrf_info                         (the HackRF must be found before the bridge can start)

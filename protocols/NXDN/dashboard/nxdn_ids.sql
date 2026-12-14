@@ -2,7 +2,7 @@
 -- updateHosts.php empties dmr_ids every time it runs, so ids added there by hand are lost;
 -- this table is not touched by it.
 --
---   mysql -u root -p < nxdn_ids.sql
+--   mysql -u openmt -p < nxdn_ids.sql
 CREATE TABLE IF NOT EXISTS modem_host.nxdn_ids (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `NXDN_Id` int(11) DEFAULT NULL,

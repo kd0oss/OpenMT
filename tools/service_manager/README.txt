@@ -30,7 +30,7 @@ X-OpenMT: 1 (so another web site cannot send the request for you).
 
 Install
 -------
-  mysql -u root -p modem_host < db/openmt.sql (creates the tables, lists the OpenMT services)
+  mysql -u openmt -p modem_host < db/openmt.sql (creates the tables, lists the OpenMT services)
   cd tools/service_manager && mkdir build && cd build && cmake .. && make
   sudo cp ../openmt-service-manager.service /etc/systemd/system/
   (edit the paths in it if OpenMT is not in /home/pi/OpenMT)

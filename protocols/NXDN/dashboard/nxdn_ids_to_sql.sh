@@ -2,7 +2,7 @@
 # Created by Rick KD0OSS
 # Turns a list of NXDN ids into SQL for modem_host.nxdn_ids.  Input lines are
 #   id,callsign,name...   or   id<TAB>callsign<TAB>name...      (# starts a comment)
-#   bash nxdn_ids_to_sql.sh NXDN.csv | mysql -u root -p modem_host
+#   bash nxdn_ids_to_sql.sh NXDN.csv | mysql -u openmt -p modem_host
 awk -F'[,\t]' '
 /^#/ { next }
 $1 !~ /^[0-9]+$/ || $2 == "" { next }
