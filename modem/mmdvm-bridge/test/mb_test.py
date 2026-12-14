@@ -215,6 +215,29 @@ for flags in ('', 'dmr', 'dstar,ysf,p25,nxdn,fm,m17'):
     check(last == exp[0], 'full board config, modes [%s]\n got %s\n exp %s' % (flags, last.hex() if last else None, exp[0].hex()))
     b.stop()
 
+print('section board', flush=True)
+# the "board" setting is a list in the dashboard; a new install starts with hotspot, an old "modem" = mmdvm with repeater
+def outlines(b):
+    time.sleep(0.3)
+    return open(b.out).read().split('\n')
+for modem, want in (('openmt', 'hotspot'), ('mmdvmhs', 'hotspot'), ('mmdvm', 'repeater')):
+    b = Bridge(modem)
+    o = outlines(b)
+    check('default|config|board|' + want in o, 'board default for modem=%s is %s: %s' % (modem, want, [x for x in o if 'board' in x]))
+    check('defaulttype|config|board|select:hotspot,repeater' in o, 'board is made as a list (modem=%s)' % modem)
+    b.stop()
+# a saved board is kept, and a row made as a text box gets the list
+b = Bridge('mmdvm', extra=[('config', 'board', 'hotspot')])
+o = outlines(b)
+check(not any(x.startswith('default|config|board|') for x in o), 'a saved board is not given a default again')
+check('set|config|board|hotspot' in o and 'settype|config|board|select:hotspot,repeater' in o, 'an old text box row gets the list and keeps its value: %s' % [x for x in o if 'board' in x])
+b.stop()
+# a board saved as the old name "full" becomes repeater
+b = Bridge('mmdvm', extra=[('config', 'board', 'full')])
+o = outlines(b)
+check('set|config|board|repeater' in o, 'an old "full" becomes repeater: %s' % [x for x in o if 'board' in x])
+b.stop()
+
 print('section frames', flush=True)
 def relay(conn, t):
     n = 4 + len(t)

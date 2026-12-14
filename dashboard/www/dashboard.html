@@ -3327,9 +3327,22 @@ async function getConfig()
          other settings the ones whose display_type (the third field) is 'input' get a box; 'none' is not shown */
       if (['mode', 'baud', 'port', 'calibration'].indexOf(fields[0]) >= 0)
         continue;
-      if (fields[2] !== 'input')
+      var isSelect = (fields[2].indexOf('select:') === 0);
+      if (fields[2] !== 'input' && !isSelect)
         continue;
-      modemExtras += "<label style='display:inline-block;width:200px'>"+fields[0]+"</label>&nbsp;<input id='"+fields[0]+"' type='text' value='"+fields[1]+"'><br>";
+      if (isSelect)
+      {
+        /* display_type 'select:a,b,c' is a list of choices (for example the board of the MMDVM bridge: select:hotspot,repeater) */
+        var choices = fields[2].substring(7).split(',');
+        if (choices.indexOf(fields[1]) < 0)
+          choices.push(fields[1]);
+        var opts = "";
+        for (var c=0;c<choices.length;c++)
+          opts += "<option value='"+choices[c]+"'"+(choices[c] == fields[1] ? " selected" : "")+">"+choices[c]+"</option>";
+        modemExtras += "<label style='display:inline-block;width:200px'>"+fields[0]+"</label>&nbsp;<select id='"+fields[0]+"'>"+opts+"</select><br>";
+      }
+      else
+        modemExtras += "<label style='display:inline-block;width:200px'>"+fields[0]+"</label>&nbsp;<input id='"+fields[0]+"' type='text' value='"+fields[1]+"'><br>";
       if (modemFields != "") modemFields += ",";
       modemFields += fields[0];
     }
@@ -3886,11 +3899,11 @@ async function saveModem()
   var newcommPort = document.getElementById('commPort').value;
   var newBaud = document.getElementById('baud').value;
   var newMode = document.getElementById('mode').value;
-  var elist = document.getElementById('modemExtras').querySelectorAll("input");
+  var elist = document.getElementById('modemExtras').querySelectorAll("input, select");
   var params = "";
   for (var x=0;x<elist.length;x++)
   {
-    params += "&"+elist[x].id+"="+elist[x].value;
+    params += "&"+elist[x].id+"="+encodeURIComponent(elist[x].value);
   }
   var url = "data_query.php?command=saveModem&modem_name="+modemName+params+"&port="+newcommPort+"&baud="+newBaud+"&mode="+newMode;
   var resp = await fetch(url);

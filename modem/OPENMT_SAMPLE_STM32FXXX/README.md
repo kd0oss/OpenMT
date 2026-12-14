@@ -189,6 +189,14 @@ Notes:
 * `-a ADDR` flashes at an offset (for example `0x08002000` with
   `make APP_OFFSET=0x2000`).  `-n` shows what would be done without
   touching anything.
+* Idle state of the pins: BOOT0 (pin 38, GPIO20) low and NRST (pin 40, GPIO21)
+  high.  The Pi's default for these pins is low, which holds the modem in
+  reset until something drives them.  I2S must be off (no
+  `dtparam=i2s=on` in config.txt): with it on, GPIO20/21 become PCM_DIN/PCM_DOUT
+  and the `gpio=` lines have no effect.  Set them at power-up by adding
+  `gpio=20=op,dl` and `gpio=21=op,dh` to `/boot/firmware/config.txt`
+  (`/boot/config.txt` on older releases) and rebooting; `pinctrl get 20,21`
+  should then show `op dl` and `op dh`.  The script leaves them this way.
 * On the Raspberry Pi the script drives the GPIO pins with `pinctrl`
   (Raspberry Pi OS Bookworm) or `raspi-gpio`.
 * On the F105 the software jump into the ROM boot loader did **not** work on

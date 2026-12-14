@@ -210,6 +210,13 @@ else
     gpio_out "$NRST" 1
 fi
 
+# seq mode leaves the pins to stm32flash (sysfs); put them in the idle state
+# afterwards: BOOT0 low, NRST high (not held in reset)
+if [ "$MODE" = seq ]; then
+    gpio_out "$BOOT0" 0
+    gpio_out "$NRST" 1
+fi
+
 if [ "$STATUS" -ne 0 ]; then
     echo "flashing failed (status $STATUS)" >&2
     exit "$STATUS"

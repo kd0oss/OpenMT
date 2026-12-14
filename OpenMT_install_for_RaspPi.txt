@@ -21,8 +21,15 @@ sudo raspi-config
 
 # Edit /boot/firmware/cmdline.txt and add dwc_otg.lpm_enable=0, elevator=deadline and noswap.
 # Edit /boot/firmware/config.txt and add force_turbo=1 dtoverlay=miniuart-bt to [all] section.
-# If you are using SX1255 Shield you may need the audio overlay in the
-# modem/sx1255-openmt-bridge/RaspberryPi_I2S_Slave directory (see its README.md).
+# I2S and the header pins - choose by modem type:
+#   * SX1255 Shield: it needs I2S. Add dtparam=i2s=on and the audio overlay in the
+#     modem/sx1255-openmt-bridge/RaspberryPi_I2S_Slave directory (see its README.md).
+#     I2S takes header pins 12, 35, 38 and 40 (GPIO18, 19, 20, 21), so those pins cannot also be
+#     used as the modem's BOOT0 / NRST.
+#   * Every other modem (MMDVM hotspot or full board, F105 / F446 / F722 / H743 over the UART, HackRF):
+#     do NOT enable I2S. Make sure /boot/firmware/config.txt has no dtparam=i2s=on (and no I2S
+#     or audio-codec dtoverlay). With I2S on, GPIO20 / GPIO21 (pins 38 / 40) are claimed as PCM_DIN /
+#     PCM_DOUT and sit low, which holds a modem wired to NRST in reset (see the BOOT0 / NRST note below).
 
 sudo apt install git
 sudo apt install nginx
@@ -44,7 +51,7 @@ sudo apt install libasound2-dev   # SX1255 bridge (ALSA audio)
 
 # NOTE: if cmake says it cannot find "mariadb", also install libmariadb-dev.
 
-git clone --recurse-submodules https://github.com/kd0oss/OpenMT.git
+git clone https://github.com/kd0oss/OpenMT.git
 
 # Set mariadb server to bind to all network interfaces.
 
@@ -86,6 +93,17 @@ mysql -u openmt -p modem_host < db/openmt.sql
 #     toolchain=/path/to/arm-none-eabi/bin      (only if the compiler is not in the usual places)
 # A build is made in a copy in the temporary folder and the .hex and .bin files are kept in the database.
 # Saved option sets (a name for the options of a build, such as "F105R8 loader") are kept there too.
+
+# Modem BOOT0 / NRST pins (modems that are not the SX1255 Shield; I2S must be off, see the top of this file). Pi header pin 38 (GPIO20) is the modem's BOOT0 and must idle LOW; pin 40 (GPIO21) is
+# its NRST and must idle HIGH (a low NRST holds the modem in reset). Nothing drives them until software does, and
+# the Pi's own default pulls GPIO20/21 low, so the modem would sit in reset after a power-up. The Pi's firmware can
+# set them before Linux starts: add these two lines to /boot/firmware/config.txt (/boot/config.txt on older
+# releases), then reboot:
+#     gpio=20=op,dl
+#     gpio=21=op,dh
+# (op = output, dl = drive low, dh = drive high). To set them right now without a reboot:
+#     sudo pinctrl set 20 op dl; sudo pinctrl set 21 op dh        (raspi-gpio set 20 op dl on older releases)
+# Check with:  pinctrl get 20,21     (should show "op dl" and "op dh"; "a0 ... PCM_DIN" means I2S is still on). The flasher leaves them in this state.
 
 # Flashing a build to the modem from the Firmware tab. The web server cannot touch the serial port, the GPIO
 # pins or systemd, so a small program that runs as root does it (tools/firmware_flasher, a PHP script like the

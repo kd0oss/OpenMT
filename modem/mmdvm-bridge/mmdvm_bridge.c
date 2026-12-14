@@ -207,6 +207,9 @@ static int rdInt(const char* module, const char* key)
     return atoi(tmp);
 }
 
+/* display_type of the "board" setting: the dashboard shows a list with these choices */
+#define BOARD_CHOICES "select:hotspot,repeater"
+
 /*
  * createDefaults()
  *
@@ -236,8 +239,17 @@ static void createDefaults(void)
     {
         char old[16] = "";
 
+        char cur[16] = "";
+
+        /* "board" is a list in the dashboard (hotspot or repeater).  A row made by an older bridge is a text box: it gets the
+           list now, and keeps its value; the old name "full" becomes "repeater". */
         rd("config", "modem", old, sizeof(old));
-        bridgeDefault(modemName, "board", strcasecmp(old, "mmdvm") == 0 ? "full" : "hotspot");
+        addHostConfigDefault(modemName, "config", "board", BOARD_CHOICES, strcasecmp(old, "mmdvm") == 0 ? "repeater" : "hotspot");
+        rd("config", "board", cur, sizeof(cur));
+        if (strcasecmp(cur, "full") == 0)
+            snprintf(cur, sizeof(cur), "repeater");
+        if (cur[0] != '\0')
+            setHostConfig(modemName, "config", "board", BOARD_CHOICES, cur);
     }
 }
 
@@ -259,11 +271,11 @@ static void loadSettings(void)
     Settings s;
 
     memset(&s, 0, sizeof(s));
-    /* "board": hotspot or full.  Older installs have it in the "modem" setting (mmdvmhs or mmdvm). */
+    /* "board": hotspot or repeater (an older "full" still works).  Older installs have it in the "modem" setting (mmdvmhs or mmdvm). */
     rd("config", "board", tmp, sizeof(tmp));
     if (tmp[0] != '\0')
     {
-        s.hs = (strcasecmp(tmp, "full") != 0);
+        s.hs = (strcasecmp(tmp, "repeater") != 0 && strcasecmp(tmp, "full") != 0);
     }
     else
     {
@@ -401,7 +413,7 @@ static uint8_t restingMode(void)
 /*
  * buildConfigFull()
  *
- * Builds the 40 byte configuration frame of a full MMDVM board.
+ * Builds the 40 byte configuration frame of a repeater (full) MMDVM board.
  *
  * Parameters:
  *   b - Receives the frame (at least 40 bytes).
@@ -524,6 +536,13 @@ static void sendConfig(void)
     uint8_t b[40];
     size_t  n = cfg.hs ? buildConfigHS(b) : buildConfigFull(b);
 
+    if (debugOn)
+    {
+        fprintf(stderr, "mmdvm_bridge: configuration for a %s board, %zu bytes:", cfg.hs ? "hotspot" : "repeater", n);
+        for (size_t i = 0; i < n; i++)
+            fprintf(stderr, " %02X", b[i]);
+        fprintf(stderr, "\n");
+    }
     if (!writeAll(b, n))
         fprintf(stderr, "mmdvm_bridge: could not write the configuration to the modem\n");
 }
@@ -1267,7 +1286,15 @@ static void handleModemFrame(const uint8_t* f, size_t len)
 
     if (type == MMDVM_NACK)
     {
-        fprintf(stderr, "Nack == Type: %02X  Err: %02X\n", len > 3 ? f[3] : 0, len > 4 ? f[4] : 0);
+        unsigned cmd = len > 3 ? f[3] : 0;
+        unsigned err = len > 4 ? f[4] : 0;
+        const char* what = cmd == 0x02 ? "the configuration" : cmd == 0x03 ? "the mode command" : cmd == 0x04 ? "the frequencies" : "a command";
+        const char* why  = err == 1 ? "command not known" : err == 2 ? "not allowed in the mode it is in" :
+                           err == 3 ? "command too long" : err == 4 ? "data not accepted (wrong length, a mode or value the firmware does not have, a frequency out of its band)" :
+                           err == 5 ? "no room in its buffer" : "reason not known";
+
+        fprintf(stderr, "Nack == Type: %02X  Err: %02X\n", cmd, err);
+        fprintf(stderr, "mmdvm_bridge: the modem refused %s (command %02X): %s (reason %02X)\n", what, cmd, why, err);
         return;
     }
     if (type == MMDVM_ACK)
@@ -1297,7 +1324,7 @@ static void handleModemFrame(const uint8_t* f, size_t len)
             tl = sizeof(text) - 1;
         memcpy(text, f + 4, tl);
         text[tl] = '\0';
-        fprintf(stderr, "mmdvm_bridge: modem version: %s\n", text);
+        fprintf(stderr, "mmdvm_bridge: modem version: protocol %u, %s\n", len > 3 ? (unsigned)f[3] : 0U, text);
         return;
     }
     if (type == MMDVM_STATUS)
@@ -1470,6 +1497,7 @@ static void handleControl(uint8_t type, const uint8_t* payload, size_t plen)
         loadSettings();
         if (debugOn)
             fprintf(stderr, "mmdvm_bridge: settings read again\n");
+        bridgePublishCaps(modemName, false, cfg.hs ? 13 : 12, false);       /* the board may have changed */
         startModem();
     }
     else if (type == BRIDGE_CTL_MODE_ON)
@@ -1640,7 +1668,7 @@ int main(int argc, char** argv)
     bridgePublishStreamType(modemName, STREAM_FRAME);
     bridgePublishCaps(modemName, false, cfg.hs ? 13 : 12, false);
     fprintf(stderr, "mmdvm_bridge: %s (%s) at %u baud, host port %s -> %s\n", devPath,
-            cfg.hs ? "hotspot" : "full board", cfg.baud, link, slave);
+            cfg.hs ? "hotspot" : "repeater board", cfg.baud, link, slave);
 
     if (cfg.resetGpio >= 0 && hardwareReset())
         tcflush(modemFd, TCIOFLUSH);    /* what the firmware said while it started is not for the host */
