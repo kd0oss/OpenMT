@@ -55,6 +55,8 @@
 #define OPENMT_DEL_MODE   0x50U
 #define OPENMT_GET_VERSION 0xD0U
 #define OPENMT_TX_TIMING  0xB0U
+#define OPENMT_SAMP_DATA  0x70U     /* host to modem: samples to transmit */
+#define OPENMT_SAMP_EOT   0x00U     /* host to modem: end of the transmission */
 #define CONFIG_FRAME      196U
 #define MAX_CONN          16U
 
@@ -71,6 +73,26 @@ static size_t    modemLen = 0;
 /* The host tells the name of each connection (MODE_CONN); the frames of the
  * modem carry the connection in the low nibble of the type byte. */
 static char      connName[MAX_CONN][12];
+
+/* Transmit watchdog.  The bridge follows the host's transmission: SAMP_DATA frames start it, SAMP_EOT ends it.  The modem unkeys
+ * itself when the data stops, but nothing ends a transmission whose end frame never arrived while data keeps coming, and the host's
+ * own timeout (SET_MODE idle) is never passed on to this modem type.  So
+ *   txTimeout (seconds, default 300, 0 = off): the longest a transmission may last.  Then the modem is sent an end of
+ *       transmission and the host's sample frames are dropped until it sends its end frame or pauses for TX_RESUME_MS.
+ *   txStall (milliseconds, default 1000, 0 = off): no sample frame for this long while transmitting: the end frame was lost,
+ *       and the modem is sent one.
+ * A frame the host started and never finished is dropped after PARTIAL_MS. */
+#define TX_TIMEOUT_DEFAULT_S 300U
+#define TX_STALL_DEFAULT_MS  1000U
+#define TX_RESUME_MS         500U
+#define PARTIAL_MS           250U
+static unsigned  txTimeoutMs = TX_TIMEOUT_DEFAULT_S * 1000U;
+static unsigned  txStallMs   = TX_STALL_DEFAULT_MS;
+static bool      txActive    = false;   /* the host is transmitting */
+static bool      txDropping  = false;   /* the transmission was cut off: drop its sample frames */
+static uint64_t  txStart     = 0;
+static uint64_t  txLastData  = 0;
+static uint64_t  hostLastRx  = 0;       /* when bytes last came from the host */
 
 /*
  * rd()
@@ -147,6 +169,80 @@ static void createDefaults(void)
     bridgeDefault(modemName, "txInvert", "true");
     bridgeDefault(modemName, "pttInvert", "false");
     bridgeDefault(modemName, "rxLevel", "100");
+    bridgeDefault(modemName, "txTimeout", "300");
+    bridgeDefault(modemName, "txStall", "1000");
+}
+
+/*
+ * loadTxLimits()
+ *
+ * Reads txTimeout (seconds) and txStall (milliseconds); 0 turns a limit off, a missing value is the default.
+ *
+ * Parameters: none.
+ *
+ * Returns: nothing.
+ */
+static void loadTxLimits(void)
+{
+    char tmp[16];
+
+    rd("txTimeout", tmp, sizeof(tmp));
+    txTimeoutMs = (tmp[0] >= '0' && tmp[0] <= '9') ? (unsigned)atoi(tmp) * 1000U : TX_TIMEOUT_DEFAULT_S * 1000U;
+    rd("txStall", tmp, sizeof(tmp));
+    txStallMs = (tmp[0] >= '0' && tmp[0] <= '9') ? (unsigned)atoi(tmp) : TX_STALL_DEFAULT_MS;
+}
+
+/*
+ * endTx()
+ *
+ * Sends the modem an end of transmission and notes that the transmission is over.
+ *
+ * Parameters:
+ *   why - Reason, for the log.
+ *
+ * Returns: nothing.
+ */
+static void endTx(const char* why)
+{
+    static const uint8_t eot[3] = {OPENMT_START, 0x03, OPENMT_SAMP_EOT};
+
+    fprintf(stderr, "openmt_bridge: %s. Ending the transmission (it lasted %u ms, last sample frame %u ms ago).\n", why,
+            (unsigned)(nowMs() - txStart), (unsigned)(nowMs() - txLastData));
+    if (!writeAll(eot, sizeof(eot)))
+        fprintf(stderr, "openmt_bridge: could not send the end of transmission to the modem\n");
+    txActive = false;
+}
+
+/*
+ * checkTx()
+ *
+ * Called about every 100 ms: ends a transmission that has gone on too long or whose sample frames stopped without an end frame,
+ * and drops a host frame that was never finished.
+ *
+ * Parameters: none.
+ *
+ * Returns: nothing.
+ */
+static void checkTx(void)
+{
+    uint64_t t = nowMs();
+
+    if (txActive && txTimeoutMs != 0 && t - txStart >= txTimeoutMs)
+    {
+        endTx("TX timeout");
+        txDropping = true;
+    }
+    else if (txActive && txStallMs != 0 && t - txLastData >= txStallMs)
+    {
+        endTx("no sample frames and no end of transmission");
+    }
+    if (txDropping && t - txLastData >= TX_RESUME_MS)
+        txDropping = false;
+    if (hostLen > 0 && t - hostLastRx >= PARTIAL_MS)
+    {
+        fprintf(stderr, "openmt_bridge: dropped %zu bytes of an unfinished host frame\n", hostLen);
+        hostLen = 0;
+    }
 }
 
 /*
@@ -244,11 +340,17 @@ static void processHost(void)
                 else if (type == BRIDGE_CTL_HOST_UP)
                 {
                     memset(connName, 0, sizeof(connName));
+                    txActive   = false;
+                    txDropping = false;
                     fprintf(stderr, "openmt_bridge: host started, registrations cleared\n");
+                    loadTxLimits();
                     sendConfig(true);
                 }
                 else if (type == BRIDGE_CTL_RELOAD)
+                {
+                    loadTxLimits();
                     sendConfig(false);
+                }
                 else if (type == BRIDGE_CTL_COMMAND)
                     bridgeAckUnsupported(modemName);
                 pos += used;
@@ -278,6 +380,27 @@ static void processHost(void)
             /* ADD_MODE and DEL_MODE go to the modem, as the host always sent them to this modem type: the modem
              * answers them, and it may use the mode block (the DSP settings of the mode).  SET_MODE (select a mode,
              * or idle) was never sent to this modem type, so it is not passed on. */
+            if (frameType == OPENMT_SAMP_DATA)
+            {
+                uint64_t t = nowMs();
+
+                txLastData = t;
+                if (txDropping)
+                {
+                    pos += p[1];            /* the transmission was cut off: nothing more of it goes to the modem */
+                    continue;
+                }
+                if (!txActive)
+                {
+                    txActive = true;
+                    txStart  = t;
+                }
+            }
+            else if (frameType == OPENMT_SAMP_EOT)
+            {
+                txActive   = false;
+                txDropping = false;
+            }
             if (frameType != OPENMT_SET_MODE && !writeAll(p, p[1]))
                 fprintf(stderr, "openmt_bridge: write to the modem failed\n");
             pos += p[1];
@@ -500,6 +623,7 @@ int main(int argc, char** argv)
     bridgePublishCaps(modemName, true, 12, false);
     fprintf(stderr, "openmt_bridge: %s at %s baud, host port %s -> %s\n", devPath, tmp, link, slave);
 
+    loadTxLimits();
     sendConfig(false);
 
     while (running)
@@ -535,6 +659,7 @@ int main(int argc, char** argv)
             if (n > 0)
             {
                 hostLen += (size_t)n;
+                hostLastRx = nowMs();
                 processHost();
             }
             else if (hostLen == sizeof(hostBuf))
@@ -542,6 +667,7 @@ int main(int argc, char** argv)
                 hostLen = 0;
             }
         }
+        checkTx();
     }
 
     close(modemFd);

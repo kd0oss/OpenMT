@@ -22,3 +22,12 @@ streamType (SAMPLE) and bridgePort (openmt0, the link /dev/openmt0); -l changes 
 -n the modem name (default modem1).
 
 Test without hardware: python3 modem/openmt-bridge/test/ob_test.py
+
+Transmit watchdog (settings "txTimeout" and "txStall" in the Modem tab; created at start, read again on a reload):
+  txStall    milliseconds, default 1000, 0 = off.  Sample frames from the host stopped and no end of transmission came:
+             the bridge sends the modem one.
+  txTimeout  seconds, default 300, 0 = off.  The longest transmission.  The modem is sent an end of transmission and the
+             host's sample frames are dropped until it sends its own end frame or pauses for half a second.
+  A host frame that stays unfinished for 250 ms is dropped, so it cannot swallow the frames behind it.
+The log lines say what was done ("TX timeout", "no sample frames and no end of transmission", "dropped N bytes of an
+unfinished host frame").

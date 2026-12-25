@@ -47,3 +47,11 @@ because the bridge never thought it was transmitting), the bridge puts the modem
 seconds later and "resetGpio" is set, the modem is reset through that line and configured again.  This applies in simplex and
 duplex mode alike.  While the modem reports a signal being received it is not counted (a duplex board repeats it); the 5 seconds
 run again from the moment the reception stops, so the hang time must be shorter than that.  Both actions are written to the log.
+
+Transmit timeouts (Modem tab, settings "txTimeout" and "txStall"; the bridge creates them at start, reload with a restart or
+when the modem host sees a change):
+  txStall    milliseconds, default 5000, 0 = off.  Frames are queued for the modem and none has been sent for this long: the
+             transmission is stuck (the modem never reports room, a frame never completes, or the end of a call from the
+             gateway never arrived).  The queue is dropped and the modem is un-keyed (DMR) or put back in its resting mode.
+             The log line "transmit stuck: ..." shows the queue, the modem's free space and the mode, so the cause can be seen.
+  txTimeout  seconds, default 300, 0 = off.  The longest a transmission may last.

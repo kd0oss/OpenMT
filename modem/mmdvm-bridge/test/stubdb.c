@@ -54,17 +54,21 @@ static void record(const char* what, const char* module, const char* key, const 
 
 bool setHostConfig(const char* modem_name, const char* module, const char* key, const char* display_type, const char* value)
 {
-    (void)modem_name; (void)display_type;
+    (void)modem_name;
     record("set", module, key, value);
+    record("settype", module, key, display_type);
     return true;
 }
 
 bool addHostConfigDefault(const char* modem_name, const char* module, const char* key, const char* display_type, const char* value)
 {
     char tmp[64];
-    (void)modem_name; (void)display_type;
+    (void)modem_name;
     if (!lookup(module, key, tmp, sizeof(tmp)))
+    {
         record("default", module, key, value);
+        record("defaulttype", module, key, display_type);
+    }
     return true;
 }
 

@@ -40,7 +40,7 @@ tty.setraw(master)
 cfg = os.path.join(BUILD, 'cfg.txt')
 rows = [('config', 'mode', 'duplex'), ('config', 'rxInvert', 'true'), ('config', 'txInvert', 'false'),
         ('config', 'pttInvert', 'true'), ('config', 'rxLevel', '77'), ('config', 'port', os.ttyname(slave)[5:]),
-        ('config', 'baud', '921600')]
+        ('config', 'baud', '921600'), ('config', 'txStall', '0'), ('config', 'txTimeout', '0')]
 def write_cfg(rows):
     with open(cfg, 'w') as f:
         for x in rows:
@@ -130,6 +130,50 @@ time.sleep(0.1)
 os.write(host, bytes([1]))
 d = read_n(master, 196)
 check(len(d) == 196, 'split control frame is found')
+
+# transmit watchdog.  Sample frames with no end frame: after txStall the modem is sent one (600 ms here).
+EOT = bytes([0x61, 3, 0x00])
+def reload_with(**kv):
+    write_cfg([r for r in rows if r[1] not in kv] + [('config', k, v) for k, v in kv.items()])
+    drain(master)
+    os.write(host, bytes([0xFE, 3, 1]))
+    read_n(master, 196)
+    drain(master)
+reload_with(txStall='600', txTimeout='0')
+os.write(host, samp)
+check(read_n(master, 5) == samp, 'sample frame reaches the modem')
+time.sleep(0.4)
+check(EOT not in drain(master, 0.05), 'no end of transmission while the data is recent')
+time.sleep(0.6)
+d = drain(master)
+check(d == EOT, 'sample frames stopped without an end frame: the modem gets one: %s' % d.hex())
+time.sleep(0.8)
+check(drain(master) == b'', 'and only once')
+# a proper end frame means nothing is added
+os.write(host, samp); os.write(host, EOT)
+check(read_n(master, 8) == samp + EOT, 'frame and its end frame are relayed')
+time.sleep(1.0)
+check(drain(master) == b'', 'no extra end frame after a proper end')
+# the longest transmission (txTimeout, seconds): frames keep coming, the transmission is cut off and the rest dropped
+reload_with(txStall='0', txTimeout='1')
+for i in range(8):
+    os.write(host, samp)
+    time.sleep(0.2)
+d = drain(master)
+check(d.count(EOT) == 1, 'TX timeout: end frame sent: %s' % d.hex())
+n_samp_before = d.count(samp)
+check(n_samp_before < 8, 'TX timeout: later sample frames were dropped (%d of 8 relayed)' % n_samp_before)
+time.sleep(0.7)                                         # the host pauses: a new transmission is allowed
+os.write(host, samp)
+check(read_n(master, 5) == samp, 'after a pause sample frames are relayed again')
+os.write(host, EOT)
+read_n(master, 3)
+# an unfinished host frame is dropped, so the frames after it are not swallowed
+os.write(host, bytes([0x61, 200, 0x70, 1, 2]))
+time.sleep(0.5)
+os.write(host, samp)
+d = read_n(master, 5)
+check(d == samp, 'an unfinished host frame is dropped after a while: %s' % d.hex())
 
 p.terminate(); p.wait(timeout=3)
 print('FAILS:', fails)

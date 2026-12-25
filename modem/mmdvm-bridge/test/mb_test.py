@@ -27,6 +27,7 @@ SRC = [HERE + '/../mmdvm_bridge.c', HERE + '/../mmdvm_frames.c', HERE + '/../mod
 run(['gcc', *inc, '-I' + HERE + '/..', *SRC, '-lutil', '-o', BUILD + '/bridge'])
 run(['gcc', *inc, '-I' + HERE + '/..', '-DTX_TIMEOUT_MS=1000U', *SRC, '-lutil', '-o', BUILD + '/bridge_to'])
 run(['gcc', *inc, '-I' + HERE + '/..', '-DDMR_FRAME_TIMEOUT_MS=1500U', *SRC, '-lutil', '-o', BUILD + '/bridge_dmr'])
+run(['gcc', *inc, '-I' + HERE + '/..', '-DTX_STALL_MS=1000U', *SRC, '-lutil', '-o', BUILD + '/bridge_stall'])
 run(['gcc', *inc, '-I' + HERE + '/..', '-DSTRAY_TX_MS=1000U', *SRC, '-lutil', '-o', BUILD + '/bridge_stray'])
 run(['gcc', *inc, HERE + '/legacy_dump.c', HERE + '/legacy/mmdvm.c', ROOT + '/tools/RingBuffer.c', HERE + '/stubdb.c', '-o', BUILD + '/legacy'])
 
@@ -385,6 +386,32 @@ check(drain(b.host) == b'', 'DMR frames stopped: the host is not told idle, it k
 os.write(b.master, bytes([0xE0, 37, 0x18, 0x01]) + bytes(33))
 check(len(read_frames(b.host, 4, 1.0)) > 0, 'DMR frames stopped: a received frame still reaches the host')
 b.stop()
+
+# queued frames that never move (the modem reports no room) end the transmission (stall time compiled to 1 s here)
+def stall_case(extra):
+    b = Bridge('mmdvmhs', extra=extra, exe='bridge_stall')
+    split(b.modem_read(26 + 17 + 3))
+    os.write(b.host, ctl(2, b'DMR') + ctl(4, bytes([1]) + b'DMR'))
+    time.sleep(0.3)
+    os.write(b.master, status(d1=20, d2=0))
+    time.sleep(0.1)
+    os.write(b.host, relay(1, comm(2)))
+    b.modem_read(4 + 12); read_frames(b.host, 4)
+    time.sleep(0.2)
+    drain(b.master); drain(b.host)
+    os.write(b.host, relay(1, tlv(b'DMD2', bytes([0x1A]) + bytes(range(33)))))
+    time.sleep(2.0)
+    d = nostatus(read_frames(b.master, 10**6, 0.6))      # a stuck queue keeps asking for the status, so read for a time
+    h = drain(b.host)
+    b.stop()
+    return d, h
+d, h = stall_case([])
+check(DMRCLR in d, 'stuck queue: the modem is un-keyed and the queue dropped')
+check(bytes([0xE0, 4, 3, 2]) not in d and h == b'', 'stuck queue (DMR): the service keeps the modem: host %s modem %s' % (h.hex(), d.hex()))
+d, h = stall_case([('config', 'txStall', '0')])
+check(DMRCLR not in d, 'txStall 0 turns the stall timeout off')
+d, h = stall_case([('config', 'txStall', '3000')])
+check(DMRCLR not in d, 'txStall setting is read: 3000 ms is not reached after 2 s')
 
 # a modem that reports its transmitter on while the bridge did not key it is put in its resting mode (compiled to 1 s here)
 def stat_keyed(on, rx=False):

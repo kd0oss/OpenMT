@@ -95,6 +95,8 @@ typedef struct
     int      resetGpio;             /* GPIO line wired to the modem's reset, -1 = none */
     char     resetChip[48];         /* its GPIO chip, /dev/gpiochip0 */
     bool     dmrClear;              /* clear a stuck DMR "keyed" state whenever the modem is put in DMR mode */
+    unsigned txTimeoutMs;           /* longest transmission, 0 = no limit */
+    unsigned txStallMs;             /* queued frames that do not move for this long end the transmission, 0 = never */
 } Settings;
 
 typedef struct
@@ -137,7 +139,13 @@ static int       activeConn = -1;       /* -1: idle */
 
 /* Transmit queue (whole MMDVM frames) and its pacing. */
 #ifndef TX_TIMEOUT_MS
-#define TX_TIMEOUT_MS 300000U
+#define TX_TIMEOUT_MS 300000U           /* default of the "txTimeout" setting (seconds there), 0 = never */
+#endif
+/* Frames that are waiting to be sent and have not moved for this long mean the transmission is stuck (the modem never reports
+   room, a frame never completes, the end of the call never came).  The queue is dropped and the modem un-keyed.  Default of the
+   "txStall" setting (milliseconds), 0 = never. */
+#ifndef TX_STALL_MS
+#define TX_STALL_MS 5000U
 #endif
 /* A DMR transmission whose frames stop coming (the call ended without the end frame getting through) is ended after this
    long, so a hotspot does not stay keyed. */
@@ -149,6 +157,7 @@ static size_t    txqLen = 0;
 static bool      bufReady = false;      /* enough queued to start sending */
 static bool      txOn = false;
 static uint64_t  txOnSince = 0;
+static uint64_t  txProgress = 0;        /* when a queued frame was last written to the modem (or the queue was started) */
 static uint64_t  lastDmrFrame = 0;      /* when the last DMR frame came from the service */
 
 /* The modem's own report of its transmitter (status frame, flag bit 0).  A modem that is keyed while the bridge has nothing to
@@ -230,7 +239,8 @@ static void createDefaults(void)
         {"txDelay", "100"}, {"rxLevel", "50"}, {"rxFrequency", "449900000"},
         {"txFrequency", "449900000"}, {"rxDCOffset", "0"}, {"txDCOffset", "0"},
         {"cwIdTxLevel", "50"}, {"fmTxLevel", "50"},
-        {"resetGpio", "-1"}, {"resetGpioChip", "/dev/gpiochip0"}, {"dmrClear", "true"}
+        {"resetGpio", "-1"}, {"resetGpioChip", "/dev/gpiochip0"}, {"dmrClear", "true"},
+        {"txTimeout", "300"}, {"txStall", "5000"}
     };
 
     for (size_t i = 0; i < sizeof(kv) / sizeof(kv[0]); i++)
@@ -308,6 +318,12 @@ static void loadSettings(void)
         snprintf(s.resetChip, sizeof(s.resetChip), "/dev/gpiochip0");
     rd("config", "dmrClear", tmp, sizeof(tmp));
     s.dmrClear = strcasecmp(tmp, "false") != 0;
+
+    /* txTimeout in seconds, txStall in milliseconds; 0 turns the limit off, nothing set uses the default */
+    rd("config", "txTimeout", tmp, sizeof(tmp));
+    s.txTimeoutMs = (tmp[0] >= '0' && tmp[0] <= '9') ? (unsigned)atoi(tmp) * 1000U : TX_TIMEOUT_MS;
+    rd("config", "txStall", tmp, sizeof(tmp));
+    s.txStallMs = (tmp[0] >= '0' && tmp[0] <= '9') ? (unsigned)atoi(tmp) : TX_STALL_MS;
 
     if (s.hs)
     {
@@ -930,7 +946,10 @@ static void queueTx(const uint8_t* frame, size_t len)
         txqLen = 0;
     }
     if (txqLen == 0)
+    {
         frameClock = nowMs();
+        txProgress = frameClock;
+    }
     memcpy(txq + txqLen, frame, len);
     txqLen += len;
 }
@@ -1127,10 +1146,29 @@ static void pace(void)
             writeAll(statusReq, 3);
     }
 
-    if (txOn && t - txOnSince >= TX_TIMEOUT_MS)
+    if (txOn && cfg.txTimeoutMs != 0 && t - txOnSince >= cfg.txTimeoutMs)
     {
-        fprintf(stderr, "mmdvm_bridge: TX timeout. Setting mode to idle.\n");
-        goIdle(true);
+        fprintf(stderr, "mmdvm_bridge: TX timeout (%u s). Setting mode to idle.\n", cfg.txTimeoutMs / 1000U);
+        if (activeConn >= 0 && conns[activeConn].proto == PROTO_DMR)
+            unkeyDmr();                 /* the DMR service keeps the modem */
+        else
+            goIdle(true);
+    }
+
+    /* frames are waiting and none has been sent for a long time: the transmission is stuck, which no other timer sees
+       because they all wait for an empty queue */
+    if (txqLen > 0 && cfg.txStallMs != 0 && t - txProgress >= cfg.txStallMs)
+    {
+        Proto sp = activeConn >= 0 ? conns[activeConn].proto : PROTO_NONE;
+
+        fprintf(stderr, "mmdvm_bridge: transmit stuck: %zu bytes queued, none sent for %u ms (space %u/%u, buffer ready %d, "
+                "first frame %u bytes, mode %s). Dropping them and un-keying the modem.\n",
+                txqLen, (unsigned)(t - txProgress), (unsigned)getSpace(sp, 1), (unsigned)getSpace(sp, 2), (int)bufReady,
+                txqLen >= 2 ? (unsigned)txq[1] : 0U, activeConn >= 0 ? conns[activeConn].name : "none");
+        if (sp == PROTO_DMR)
+            unkeyDmr();                 /* the service keeps the modem, or it would not hear what is received next */
+        else
+            goIdle(true);
     }
 
     if (txOn && txqLen == 0 && activeConn >= 0 && conns[activeConn].proto == PROTO_DMR &&
@@ -1254,6 +1292,7 @@ static void pace(void)
                     fprintf(stderr, "mmdvm_bridge: modem TX write failed\n");
                 memmove(txq, txq + len, txqLen - len);
                 txqLen -= len;
+                txProgress = t;
             }
             writeAll(statusReq, 3);
             frameClock = t;
