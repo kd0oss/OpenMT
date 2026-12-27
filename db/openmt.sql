@@ -139,7 +139,8 @@ CREATE TABLE IF NOT EXISTS `dmr_ids` (
   `Callsign` varchar(10) DEFAULT NULL,
   `Name` varchar(40) DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `idx_dmr_id` (`DMR_Id`)
+  KEY `idx_dmr_id` (`DMR_Id`),
+  KEY `idx_callsign` (`Callsign`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
@@ -306,6 +307,7 @@ INSERT IGNORE INTO services (unit, label, description, sort_order) VALUES
   ('dstar-gateway.service','D-STAR gateway',   'D-STAR reflector gateway',                        21),
   ('dmr-host.service',     'DMR host',         'DMR protocol host',                               30),
   ('dmr-gateway.service',  'DMR gateway',      'DMR network gateway',                             31),
+  ('cross-gateway.service','Cross gateway',    'DMR radio on YSF and NXDN reflectors',            32),
   ('p25-host.service',     'P25 host',         'P25 protocol host',                               40),
   ('p25-gateway.service',  'P25 gateway',      'P25 reflector gateway',                           41),
   ('nxdn-host.service',    'NXDN host',        'NXDN protocol host',                              50),

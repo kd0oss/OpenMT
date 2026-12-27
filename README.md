@@ -54,6 +54,7 @@ OpenMT			-- project root
 	protocols
 		DMR		-- DMR protocol service program
 			gateway	-- DMR gateway program
+		CROSS		-- DMR cross mode gateway: DMR radio on YSF and NXDN reflectors
 		DSTAR		-- DSTAR protocol service program
 			gateway	-- DSTAR gateway to IRCDDBGateway daemon
 		m17		-- M17 open source protocol service program

@@ -1,0 +1,20 @@
+# /etc/systemd/system/cross-gateway.service
+[Unit]
+Description=DMR cross mode gateway (DMR radio on YSF and NXDN reflectors)
+After=network-online.target mariadb.service
+Wants=network-online.target
+Before=dmr-gateway.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/OpenMT/protocols/CROSS
+ExecStart=/home/pi/OpenMT/protocols/CROSS/build/cross_gateway
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

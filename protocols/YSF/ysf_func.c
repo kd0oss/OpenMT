@@ -1473,6 +1473,114 @@ void ysfPayloadWriteHeader(uint8_t* frame, const uint8_t* csd1, const uint8_t* c
     writeCsd(csd2, frame + PAYLOAD_OFFSET + 9U);
 }
 
+/*
+ * ysfPayloadWriteVDMode2()
+ *
+ * Fills the payload of a V/D mode 2 voice frame: ten characters of
+ * the data channel, and five blocks of 49 voice bits.
+ *
+ * Parameters:
+ *   frame - The frame, changed in place.
+ *   text  - The characters: destination, source, downlink or uplink, as the
+ *           frame number says.
+ *   v     - The voice, 7 bytes for each block.
+ *
+ * Returns: nothing.
+ */
+void ysfPayloadWriteVDMode2(uint8_t* frame, const uint8_t* text, const uint8_t (*v)[7])
+{
+    uint8_t* data = frame + PAYLOAD_OFFSET;
+    uint8_t in[13], convolved[25], bytes[25];
+    unsigned int offset = 40U;
+
+    memset(in, 0x00, sizeof(in));
+    for (unsigned int i = 0U; i < 10U; i++)
+        in[i] = text[i] ^ WHITENING_DATA[i];
+    CRC_addCCITT162(in, 12U);
+    in[12] = 0x00U;
+    ysfConvEncode(in, convolved, 100U);
+
+    for (unsigned int i = 0U; i < 100U; i++)
+    {
+        unsigned int n = interleave5(i);
+
+        WRITE_BIT1(bytes, n, READ_BIT1(convolved, 2U * i) != 0U);
+        WRITE_BIT1(bytes, n + 1U, READ_BIT1(convolved, 2U * i + 1U) != 0U);
+    }
+    dchScatter(data, bytes, 5U);
+
+    for (unsigned int j = 0U; j < 5U; j++, offset += 144U)
+    {
+        uint8_t vch[13];
+
+        /* the first 27 bits three times, the other 22 once, and a bit that is always 0 */
+        memset(vch, 0x00, sizeof(vch));
+        for (unsigned int i = 0U; i < 103U; i++)
+        {
+            const unsigned int bit = (i < 81U) ? i / 3U : i - 54U;
+
+            WRITE_BIT1(vch, i, READ_BIT1(v[j], bit) != 0U);
+        }
+        for (unsigned int i = 0U; i < 13U; i++)
+            vch[i] ^= WHITENING_DATA[i];
+        for (unsigned int i = 0U; i < 104U; i++)
+        {
+            unsigned int n = offset + interleave26(i);
+
+            WRITE_BIT1(data, n, READ_BIT1(vch, i) != 0U);
+        }
+    }
+}
+
+/*
+ * ysfPayloadReadVDMode2()
+ *
+ * Gets the five voice blocks of a V/D mode 2 frame, 49 bits each, the
+ * bits that are sent three times by majority.
+ *
+ * Parameters:
+ *   frame - The frame.
+ *   v     - Receives the voice, 7 bytes for each block.
+ *
+ * Returns: nothing.
+ */
+void ysfPayloadReadVDMode2(const uint8_t* frame, uint8_t (*v)[7])
+{
+    const uint8_t* data = frame + PAYLOAD_OFFSET;
+    unsigned int offset = 40U;
+
+    for (unsigned int j = 0U; j < 5U; j++, offset += 144U)
+    {
+        uint8_t vch[13];
+
+        memset(vch, 0x00, sizeof(vch));
+        for (unsigned int i = 0U; i < 104U; i++)
+        {
+            unsigned int n = offset + interleave26(i);
+
+            WRITE_BIT1(vch, i, READ_BIT1(data, n) != 0U);
+        }
+        for (unsigned int i = 0U; i < 13U; i++)
+            vch[i] ^= WHITENING_DATA[i];
+
+        memset(v[j], 0x00, 7U);
+        for (unsigned int i = 0U; i < 49U; i++)
+        {
+            bool bit;
+
+            if (i < 27U)
+            {
+                bit = ((READ_BIT1(vch, 3U * i) ? 1 : 0) + (READ_BIT1(vch, 3U * i + 1U) ? 1 : 0) + (READ_BIT1(vch, 3U * i + 2U) ? 1 : 0)) >= 2;
+            }
+            else
+            {
+                bit = READ_BIT1(vch, i + 54U) != 0U;
+            }
+            WRITE_BIT1(v[j], i, bit);
+        }
+    }
+}
+
 /* ------------------------------------------------------------------------ */
 /* Control                                                                   */
 /* ------------------------------------------------------------------------ */

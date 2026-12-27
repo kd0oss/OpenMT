@@ -167,6 +167,10 @@ unsigned int ysfPayloadVDMode2Audio(YsfPayload* p, uint8_t* frame);
 bool ysfPayloadReadCsd(const uint8_t* frame, unsigned int half, uint8_t* csd);
 void ysfPayloadWriteCsd(uint8_t* frame, unsigned int half, const uint8_t* csd);
 
+/* The payload of a V/D mode 2 frame, and its voice (five blocks of 49 bits, 7 bytes each) */
+void ysfPayloadWriteVDMode2(uint8_t* frame, const uint8_t* text, const uint8_t (*v)[7]);
+void ysfPayloadReadVDMode2(const uint8_t* frame, uint8_t (*v)[7]);
+
 /* A header or terminator frame with the given 20 byte CSD1 (destination, source) and CSD2 (downlink, uplink) */
 void ysfPayloadWriteHeader(uint8_t* frame, const uint8_t* csd1, const uint8_t* csd2);
 

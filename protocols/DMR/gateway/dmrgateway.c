@@ -493,14 +493,86 @@ static bool send_ping(dmr_network_t* net)
 }
 
 /*
+ * dmr_network_control()
+ *
+ * Handles a packet of the master that is not voice or data.
+ * Acknowledgements (RPTACK) move the login to its next step, a refusal
+ * (MSTNAK) starts the login again, and a pong (MSTPONG) shows the connection
+ * is alive.
+ *
+ * Parameters:
+ *   net    - Network connection.
+ *   buffer - The packet, in a buffer of at least 11 bytes.
+ *
+ * Returns: nothing.
+ */
+static void dmr_network_control(dmr_network_t* net, const uint8_t* buffer)
+{
+    uint64_t now = now_ms();
+
+    if (memcmp(buffer, HOMEBREW_RPTACK, 6) == 0)
+    {
+        switch (net->status)
+        {
+            case STATUS_WAITING_LOGIN:
+                fprintf(stderr, "[DMR Network] Received RPTACK - login accepted\n");
+                memcpy(net->salt, buffer + 6, 4);
+                send_authorization(net);
+                net->status     = STATUS_WAITING_AUTHORIZATION;
+                net->last_retry = now;
+                break;
+            case STATUS_WAITING_AUTHORIZATION:
+                fprintf(stderr, "[DMR Network] Received RPTACK - auth accepted\n");
+                send_config(net);
+                net->status     = STATUS_WAITING_CONFIG;
+                net->last_retry = now;
+                break;
+            case STATUS_WAITING_CONFIG:
+                fprintf(stderr, "[DMR Network] Received RPTACK - config accepted\n");
+                fprintf(stderr, "[DMR Network] *** CONNECTED AND RUNNING ***\n");
+                net->status    = STATUS_RUNNING;
+                net->last_ping = now;
+                uint8_t buf[4];
+                buf[0] = 0x61;
+                buf[1] = 0x00;
+                buf[2] = 0x11;
+                buf[3] = 0x04;
+                pthread_mutex_lock(&txBufMutex);
+                RingBuffer_addData(&txBuffer, buf, 4);
+                RingBuffer_addData(&txBuffer, (uint8_t*)TYPE_CONNECT, 4);
+                RingBuffer_addData(&txBuffer, (uint8_t*)bmName, 9);
+                pthread_mutex_unlock(&txBufMutex);
+                break;
+            default:
+                break;
+        }
+    }
+    else if (memcmp(buffer, HOMEBREW_MSTNAK, 6) == 0)
+    {
+        reportError(modemName, "DMR gateway", "[DMR Network] Received MSTNAK - connection failed!");
+        // Start login process
+        net->seq               = 0;
+        net->status            = STATUS_WAITING_CONNECT;
+        net->last_ping         = 0;
+        net->last_retry        = 0;
+        net->stream_id_counter = 0;
+        send_login(net);
+        net->status     = STATUS_WAITING_LOGIN;
+        net->last_retry = now_ms();
+    }
+    else if (memcmp(buffer, HOMEBREW_MSTPONG, 7) == 0)
+    {
+        // Pong received, connection alive
+    }
+}
+
+/*
  * dmr_network_keepalive()
  *
  * Keeps the network connection going.  Every 10 seconds the packet for the
  * current login state is sent again (login, authorisation or configuration)
- * and, once logged in, a ping is sent.  Incoming packets are read:
- * acknowledgements (RPTACK) move the login to its next step, and a pong
- * (MSTPONG) shows the connection is alive.  Data packets are left for
- * dmr_network_recv().
+ * and, once logged in, a ping is sent.  The answers of the master are read
+ * here until the login is complete, and by dmr_network_recv() after that.
  *
  * Parameters:
  *   net - Network connection.
@@ -540,71 +612,13 @@ void dmr_network_keepalive(dmr_network_t* net)
         net->last_ping = now;
     }
 
-    // Process incoming packets
-    uint8_t buffer[512];
-    ssize_t n = recv(net->fd, buffer, sizeof(buffer), 0);
+    if (net->status == STATUS_RUNNING) return;
 
+    // Process incoming packets
+    uint8_t buffer[512] = {0};
+    ssize_t n = recv(net->fd, buffer, sizeof(buffer), 0);
     if (n > 0)
-    {
-        if (memcmp(buffer, HOMEBREW_RPTACK, 6) == 0)
-        {
-            switch (net->status)
-            {
-                case STATUS_WAITING_LOGIN:
-                    fprintf(stderr, "[DMR Network] Received RPTACK - login accepted\n");
-                    memcpy(net->salt, buffer + 6, 4);
-                    send_authorization(net);
-                    net->status     = STATUS_WAITING_AUTHORIZATION;
-                    net->last_retry = now;
-                    break;
-                case STATUS_WAITING_AUTHORIZATION:
-                    fprintf(stderr, "[DMR Network] Received RPTACK - auth accepted\n");
-                    send_config(net);
-                    net->status     = STATUS_WAITING_CONFIG;
-                    net->last_retry = now;
-                    break;
-                case STATUS_WAITING_CONFIG:
-                    fprintf(stderr, "[DMR Network] Received RPTACK - config accepted\n");
-                    fprintf(stderr, "[DMR Network] *** CONNECTED AND RUNNING ***\n");
-                    net->status    = STATUS_RUNNING;
-                    net->last_ping = now;
-                    uint8_t buf[4];
-                    buf[0] = 0x61;
-                    buf[1] = 0x00;
-                    buf[2] = 0x11;
-                    buf[3] = 0x04;
-                    pthread_mutex_lock(&txBufMutex);
-                    RingBuffer_addData(&txBuffer, buf, 4);
-                    RingBuffer_addData(&txBuffer, (uint8_t*)TYPE_CONNECT, 4);
-                    RingBuffer_addData(&txBuffer, (uint8_t*)bmName, 9);
-                    pthread_mutex_unlock(&txBufMutex);
-                    break;
-                default:
-                    break;
-            }
-        }
-        else if (memcmp(buffer, HOMEBREW_MSTNAK, 6) == 0)
-        {
-            reportError(modemName, "DMR gateway", "[DMR Network] Received MSTNAK - connection failed!");
-            // Start login process
-            net->seq               = 0;
-            net->status            = STATUS_WAITING_CONNECT;
-            net->last_ping         = 0;
-            net->last_retry        = 0;
-            net->stream_id_counter = 0;
-            send_login(net);
-            net->status     = STATUS_WAITING_LOGIN;
-            net->last_retry = now_ms();
-        }
-        else if (memcmp(buffer, HOMEBREW_MSTPONG, 7) == 0)
-        {
-            // Pong received, connection alive
-        }
-        else if (memcmp(buffer, HOMEBREW_DMRD, 4) == 0)
-        {
-            // Data packet - handled by dmr_network_recv
-        }
-    }
+        dmr_network_control(net, buffer);
 }
 
 /*
@@ -719,7 +733,7 @@ int dmr_network_recv(dmr_network_t* net, uint8_t* dmr_payload, uint32_t* stream_
 {
     if (!net || net->status != STATUS_RUNNING) return -2;
 
-    uint8_t packet[256];
+    uint8_t packet[256] = {0};
     ssize_t n = recv(net->fd, packet, sizeof(packet), 0);
 
     if (n < 0)
@@ -729,7 +743,13 @@ int dmr_network_recv(dmr_network_t* net, uint8_t* dmr_payload, uint32_t* stream_
         return -2;
     }
     //   fprintf(stderr, "Returned: %d", n);
-    if (n < 55 || memcmp(packet, HOMEBREW_DMRD, 4) != 0) return -1;
+    if (n < 55 || memcmp(packet, HOMEBREW_DMRD, 4) != 0)
+    {
+        /* the master refuses a ping when it does not know this gateway (any more) */
+        if (n > 0)
+            dmr_network_control(net, packet);
+        return -1;
+    }
 
     *src_id       = ((uint32_t)packet[5] << 16) | ((uint32_t)packet[6] << 8) | packet[7];
     *dst_id       = ((uint32_t)packet[8] << 16) | ((uint32_t)packet[9] << 8) | packet[10];

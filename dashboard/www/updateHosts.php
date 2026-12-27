@@ -252,7 +252,7 @@ function updateM17Hosts()
         if (mysqli_num_rows($result) > 0)
             $query = "UPDATE modem_host.reflectors SET ip4 = '".$ip4."', port = ".(int)$r['port'].", Name = '".$name."', Country = '".$country."' WHERE Nick = '".$nick."' AND refl_type = 'M17'";
         else
-            $query = "INSERT INTO modem_host.reflectors SET Nick = '".$nick."', ip4 = '".$ip4."', port = ".(int)$r['port'].", Name = '".$name."', Country = '".$country."', refl_type = 'M17'";
+            $query = "INSERT INTO modem_host.reflectors SET Nick = '".$nick."', ip4 = '".$ip4."', port = ".(int)$r['port'].", Name = '".$name."', Country = '".$country."', refl_type = 'M17', has_modules = 'yes'";
         mysqli_free_result($result);
         mysqli_query($mysql, $query);
     }
