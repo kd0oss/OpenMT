@@ -1,5 +1,5 @@
 /*
- * hostlist.c - reads the host files of hostfiles.nz0p.com as they come in, see hostlist.h
+ * hostlist.c - reads host files with reflectors as they come in, see hostlist.h
  */
 #include "hostlist.h"
 
@@ -7,10 +7,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-void hostReadBegin(HostReader* r, bool json, char* out, size_t size)
+void hostReadBegin(HostReader* r, bool json, HostKind kind, char* out, size_t size)
 {
     memset(r, 0x00, sizeof(*r));
     r->json = json;
+    r->want = kind;
     r->out = out;
     r->size = size;
 }
@@ -128,13 +129,31 @@ static bool digits(const char* t)
     return true;
 }
 
+/* An M17 reflector is named: M17-KCW */
+static bool nameGood(const char* t)
+{
+    for (; *t != '\0'; t++)
+    {
+        if (!((*t >= '0' && *t <= '9') || (*t >= 'a' && *t <= 'z') || (*t >= 'A' && *t <= 'Z') || *t == '-'))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 static void keep(HostReader* r)
 {
-    const HostEntry* e = &r->e;
-    const long port = strtol(e->port, NULL, 10);
+    HostEntry* e = &r->e;
+    long port;
     int n;
 
-    if (!hostGood(e->host) || !digits(e->port) || port < 1L || port > 65535L || !digits(e->number))
+    if (r->want == HOST_M17 && e->port[0] == '\0')
+    {
+        snprintf(e->port, sizeof(e->port), "17000");
+    }
+    port = strtol(e->port, NULL, 10);
+    if (!hostGood(e->host) || !digits(e->port) || port < 1L || port > 65535L || !(r->want == HOST_M17 ? nameGood(e->number) : digits(e->number)))
     {
         r->skipped++;
         return;
@@ -149,7 +168,38 @@ static void keep(HostReader* r)
     r->count++;
 }
 
-/* ---- "name host port", one in each line */
+/* ---- "name host port", one in each line; D-STAR: "name host" */
+
+/* false: this is not a host file */
+static bool dstarLine(HostReader* r)
+{
+    char name[HOSTLIST_HOST], host[HOSTLIST_HOST];
+    int n;
+
+    if (sscanf(r->text, "%63s %63s", name, host) != 2 || !nameGood(name))
+    {
+        return false;
+    }
+    for (char* c = name; *c != '\0'; c++)
+    {
+        *c = *c >= 'a' && *c <= 'z' ? (char)(*c - 32) : *c;
+    }
+    if (strlen(name) != 6U || !hostGood(host) || (strncmp(name, "REF", 3) != 0 && strncmp(name, "XRF", 3) != 0 &&
+        strncmp(name, "DCS", 3) != 0 && strncmp(name, "XLX", 3) != 0))
+    {
+        r->skipped++;                       /* a repeater or a gateway */
+        return true;
+    }
+    n = snprintf(r->out + r->used, r->size - r->used, "%s\t0\t%s\t\t\n", host, name);
+    if (n < 0 || (size_t)n >= r->size - r->used)
+    {
+        r->full = true;
+        return true;
+    }
+    r->used += (size_t)n;
+    r->count++;
+    return true;
+}
 
 static void lineEnd(HostReader* r)
 {
@@ -158,7 +208,11 @@ static void lineEnd(HostReader* r)
         char name[HOSTLIST_HOST], host[HOSTLIST_HOST], port[8];
 
         r->text[r->textLen] = '\0';
-        if (sscanf(r->text, "%63s %63s %7s", name, host, port) == 3)
+        if (r->want == HOST_DSTAR)
+        {
+            r->bad = r->bad || (r->text[strspn(r->text, " \t")] != '\0' && !dstarLine(r));
+        }
+        else if (sscanf(r->text, "%63s %63s %7s", name, host, port) == 3)
         {
             memset(&r->e, 0x00, sizeof(r->e));
             copyName(r->e.name, sizeof(r->e.name), name);
@@ -189,6 +243,7 @@ static void readLines(HostReader* r, char c)
     else if (c == '#' && r->textLen == 0U)
     {
         r->comment = true;
+        r->remarks = true;
     }
     else if (!r->comment && c != '\r')
     {
@@ -196,7 +251,7 @@ static void readLines(HostReader* r, char c)
     }
 }
 
-/* ---- JSON: { ..., "reflectors": [ { ... }, { ... } ] } */
+/* ---- JSON: "reflectors": [ { ... }, { ... } ] at any depth, as in { "data": { "reflectors": [ ... ] } }, or only the list */
 
 /* A value is complete */
 static void value(HostReader* r)
@@ -204,11 +259,16 @@ static void value(HostReader* r)
     HostEntry* e = &r->e;
 
     r->text[r->textLen] = '\0';
-    if (r->inList && r->depth == 3U && r->isValue && (r->textLen > 0U))
+    if (r->inList && r->depth == r->level && r->isValue && (r->textLen > 0U))
     {
         if (strcmp(r->key, "ipv4") == 0 && !r->cut)
         {
             snprintf(e->host, sizeof(e->host), "%s", r->text);
+        }
+        else if ((strcmp(r->key, "dns") == 0 || strcmp(r->key, "host") == 0 || strcmp(r->key, "address") == 0) && !r->cut &&
+                 e->host[0] == '\0')
+        {
+            snprintf(e->host, sizeof(e->host), "%s", r->text);          /* if there is no ipv4 */
         }
         else if (strcmp(r->key, "port") == 0 && r->textLen < sizeof(e->port))
         {
@@ -322,17 +382,18 @@ static void readJson(HostReader* r, char c)
             break;
         case '{':
         case '[':
-            if (r->closed || r->depth >= sizeof(r->kind) || (r->depth == 0U && c != '{'))
+            if (r->closed || r->depth >= sizeof(r->kind) || (r->depth == 0U && c == '[' && r->level != 0U))
             {
                 r->bad = true;
                 return;
             }
-            if (c == '[' && r->depth == 1U)
+            if (c == '[' && r->level == 0U && (r->depth == 0U || strcmp(r->key, "reflectors") == 0))
             {
-                r->inList = strcmp(r->key, "reflectors") == 0;
+                r->inList = true;
+                r->level = r->depth + 2U;
             }
             r->kind[r->depth++] = (uint8_t)c;
-            if (r->inList && r->depth == 3U)
+            if (r->inList && r->depth == r->level)
             {
                 memset(&r->e, 0x00, sizeof(r->e));
             }
@@ -346,13 +407,13 @@ static void readJson(HostReader* r, char c)
                 return;
             }
             value(r);
-            if (r->inList && r->depth == 3U)
+            if (r->inList && r->depth == r->level)
             {
                 keep(r);
             }
             r->depth--;
             r->isValue = false;
-            if (r->depth == 1U)
+            if (r->inList && r->depth + 1U < r->level)
             {
                 r->inList = false;
             }
@@ -401,5 +462,5 @@ bool hostReadEnd(HostReader* r)
     {
         lineEnd(r);
     }
-    return !r->bad && !r->full && r->count > 0U && (!r->json || r->closed);
+    return !r->bad && !r->full && (r->count > 0U || (r->want == HOST_DSTAR && r->remarks)) && (!r->json || r->closed);
 }

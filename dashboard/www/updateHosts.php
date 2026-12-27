@@ -85,66 +85,37 @@ function hostEsc($value)
     return mysqli_real_escape_string($mysql, (string)$value);
 }
 
-function getHostFile($file)
-{
-    $user_agent = "Pi-Star_20260101";
-
-    // Initialize a cURL session
-    $ch = curl_init();
-
-    // Set the URL for the cURL transfer
-    curl_setopt($ch, CURLOPT_URL, $file);
-
-    // Set the User-Agent header field
-    curl_setopt($ch, CURLOPT_USERAGENT, $user_agent);
-
-    // Set CURLOPT_RETURNTRANSFER to true to return the response as a string instead of outputting it directly
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-
-    // Optional: follow redirects
-    curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
-
-    // Execute the cURL request
-    $response = curl_exec($ch);
-
-    // Check for errors
-    if ($response === false)
-    {
-        echo 'cURL error: ' . curl_error($ch);
-        return "error";
-    }
-
-    // Close the cURL session to free up resources
-    curl_close($ch);
-    return $response;
-}
-
 function updateP25Hosts()
 {
     global $mysql;
 
-    $file = "http://www.pistar.uk/downloads/P25_Hosts.txt";
-    $hosts = getHostFile($file);
-    if ($hosts != "error")
+    // JSON list of the P25 reflectors (the same file as P25HostsUpdate.sh)
+    exec("curl -sSL --fail --connect-timeout 20 --max-time 300 https://raw.githubusercontent.com/kd0oss/hotspot_files/main/p25_reflectors.json -o /tmp/p25_reflectors.json", $out, $ret);
+    $lines = file_get_contents("/tmp/p25_reflectors.json");
+
+    $list = json_decode($lines, true);
+
+    if (!is_array($list) || !isset($list['data']))
+        return;
+
+    mysqli_query($mysql, "DELETE FROM modem_host.reflectors WHERE refl_type = 'P25' AND status = 'Unlinked'");
+    foreach ($list['data']['reflectors'] as $r)
     {
-        mysqli_query($mysql, "DELETE FROM modem_host.reflectors WHERE refl_type = 'P25' AND status = 'Unlinked'");
-        $lines = explode("\n", $hosts);
-        for ($x = 0; $x < count($lines); $x++)
-        {
-            if (strlen($lines[$x]) > 6 && $lines[$x][0] != '#')
-            {
-                $fields = explode("\t", $lines[$x]);
-                $query = "SELECT * FROM modem_host.reflectors WHERE refl_type = 'P25' AND Nick = '".hostEsc($fields[0])."'";
-                $result = mysqli_query($mysql, $query);
-                if (mysqli_num_rows($result) > 0)
-                    $query = "UPDATE modem_host.reflectors SET ip4 = '".hostEsc($fields[1])."', port = ".(int)$fields[2]." WHERE Nick = '".hostEsc($fields[0])."' AND refl_type = 'P25'";
-                else
-                    $query = "INSERT INTO modem_host.reflectors SET Nick = '".hostEsc($fields[0])."', ip4 = '".hostEsc($fields[1])."', port = ".(int)$fields[2].", refl_type = 'P25'";
-                mysqli_free_result($result);
-//                echo $query."\n";
-                mysqli_query($mysql, $query);
-            }
-        }
+        if (!isset($r['designator']) || !isset($r['slug']) || !isset($r['ipv4']) || !isset($r['port']))
+            continue;
+        $nick = mysqli_real_escape_string($mysql, (string)$r['designator']);
+        $ip4 = mysqli_real_escape_string($mysql, (string)$r['ipv4']);
+        $country = (!empty($r['use_xx_prefix'])) ? "XX" : (isset($r['country']) ? (string)$r['country'] : "na");
+        $name = mysqli_real_escape_string($mysql, $country."-".$r['slug']);
+        $country = mysqli_real_escape_string($mysql, substr($country, 0, 2));
+        $query = "SELECT * FROM modem_host.reflectors WHERE refl_type = 'P25' AND Nick = '".$nick."'";
+        $result = mysqli_query($mysql, $query);
+        if (mysqli_num_rows($result) > 0)
+            $query = "UPDATE modem_host.reflectors SET ip4 = '".$ip4."', port = ".(int)$r['port'].", Name = '".$name."', Country = '".$country."' WHERE Nick = '".$nick."' AND refl_type = 'P25'";
+        else
+            $query = "INSERT INTO modem_host.reflectors SET Nick = '".$nick."', ip4 = '".$ip4."', port = ".(int)$r['port'].", Name = '".$name."', Country = '".$country."', refl_type = 'P25'";
+        mysqli_free_result($result);
+        mysqli_query($mysql, $query);
     }
 }
 
@@ -152,33 +123,32 @@ function updateNXDNHosts()
 {
     global $mysql;
 
-    $file = "http://www.pistar.uk/downloads/NXDN_Hosts.txt";
-    $hosts = getHostFile($file);
-    if ($hosts != "error")
+    // JSON list of the NXDN reflectors (the same file as NXDNHostsUpdate.sh)
+    exec("curl -sSL --fail --connect-timeout 20 --max-time 300 https://raw.githubusercontent.com/kd0oss/hotspot_files/main/nxdn_reflectors.json -o /tmp/nxdn_reflectors.json", $out, $ret);
+    $lines = file_get_contents("/tmp/nxdn_reflectors.json");
+
+    $list = json_decode($lines, true);
+    if (!is_array($list) || !isset($list['data']))
+        return;
+
+    mysqli_query($mysql, "DELETE FROM modem_host.reflectors WHERE refl_type = 'NXDN' AND status = 'Unlinked'");
+    foreach ($list['data']['reflectors'] as $r)
     {
-        mysqli_query($mysql, "DELETE FROM modem_host.reflectors WHERE refl_type = 'NXDN' AND status = 'Unlinked'");
-        $lines = explode("\n", $hosts);
-        for ($x = 0; $x < count($lines); $x++)
-        {
-            $line = trim($lines[$x]);
-            if (strlen($line) > 6 && $line[0] != '#')
-            {
-                // "talk group <tab or spaces> address <tab or spaces> port"
-                $fields = preg_split('/\s+/', $line);
-                if (count($fields) < 3 || !ctype_digit($fields[0]) || !ctype_digit($fields[2]))
-                    continue;
-                $nick = mysqli_real_escape_string($mysql, $fields[0]);
-                $ip4 = mysqli_real_escape_string($mysql, $fields[1]);
-                $query = "SELECT * FROM modem_host.reflectors WHERE refl_type = 'NXDN' AND Nick = '".$nick."'";
-                $result = mysqli_query($mysql, $query);
-                if (mysqli_num_rows($result) > 0)
-                    $query = "UPDATE modem_host.reflectors SET ip4 = '".$ip4."', port = ".(int)$fields[2]." WHERE Nick = '".$nick."' AND refl_type = 'NXDN'";
-                else
-                    $query = "INSERT INTO modem_host.reflectors SET Nick = '".$nick."', ip4 = '".$ip4."', port = ".(int)$fields[2].", refl_type = 'NXDN'";
-                mysqli_free_result($result);
-                mysqli_query($mysql, $query);
-            }
-        }
+        if (!isset($r['designator']) || !isset($r['slug']) || !isset($r['ipv4']) || !isset($r['port']))
+            continue;
+        $nick = mysqli_real_escape_string($mysql, (string)$r['designator']);
+        $ip4 = mysqli_real_escape_string($mysql, (string)$r['ipv4']);
+        $country = (!empty($r['use_xx_prefix'])) ? "XX" : (isset($r['country']) ? (string)$r['country'] : "na");
+        $name = mysqli_real_escape_string($mysql, $country."-".$r['slug']);
+        $country = mysqli_real_escape_string($mysql, substr($country, 0, 2));
+        $query = "SELECT * FROM modem_host.reflectors WHERE refl_type = 'NXDN' AND Nick = '".$nick."'";
+        $result = mysqli_query($mysql, $query);
+        if (mysqli_num_rows($result) > 0)
+            $query = "UPDATE modem_host.reflectors SET ip4 = '".$ip4."', port = ".(int)$r['port'].", Name = '".$name."', Country = '".$country."' WHERE Nick = '".$nick."' AND refl_type = 'NXDN'";
+        else
+            $query = "INSERT INTO modem_host.reflectors SET Nick = '".$nick."', ip4 = '".$ip4."', port = ".(int)$r['port'].", Name = '".$name."', Country = '".$country."', refl_type = 'NXDN'";
+        mysqli_free_result($result);
+        mysqli_query($mysql, $query);
     }
 }
 
@@ -186,8 +156,8 @@ function updateDSTARHosts()
 {
     global $mysql;
 
-    $file = "http://www.pistar.uk/downloads/DPlus_WithXRF_Hosts.txt";
-    $hosts = getHostFile($file);
+    exec("curl -sSL --fail --connect-timeout 20 --max-time 300 https://raw.githubusercontent.com/kd0oss/hotspot_files/main/DPlus_WithXRF_Hosts.txt -o /tmp/DPlus_WithXRF_Hosts.txt", $out, $ret);
+    $hosts = file_get_contents("/tmp/DPlus_WithXRF_Hosts.txt");
     if ($hosts != "error")
     {
         mysqli_query($mysql, "DELETE FROM modem_host.reflectors WHERE refl_type = 'DSTAR' AND status = 'Unlinked'");
@@ -204,14 +174,13 @@ function updateDSTARHosts()
                 else
                     $query = "INSERT INTO modem_host.reflectors SET Nick = '".hostEsc($fields[0])."', ip4 = '".hostEsc($fields[1])."', port = 0, refl_type = 'DSTAR', has_modules = 'yes'";
                 mysqli_free_result($result);
-          //      echo $query."\n";
                 mysqli_query($mysql, $query);
             }
         }
     }
 
-    $file = "http://www.pistar.uk/downloads/DExtra_NoXRF_Hosts.txt";
-    $hosts = getHostFile($file);
+    exec("curl -sSL --fail --connect-timeout 20 --max-time 300 https://raw.githubusercontent.com/kd0oss/hotspot_files/main/DExtra_NoXRF_Hosts.txt -o /tmp/DExtra_NoXRF_Hosts.txt", $out, $ret);
+    $hosts = file_get_contents("/tmp/DExtra_NoXRF_Hosts.txt");
     if ($hosts != "error")
     {
         $lines = explode("\n", $hosts);
@@ -227,14 +196,13 @@ function updateDSTARHosts()
                 else
                     $query = "INSERT INTO modem_host.reflectors SET Nick = '".hostEsc($fields[0])."', ip4 = '".hostEsc($fields[1])."', port = 0, refl_type = 'DSTAR', has_modules = 'yes'";
                 mysqli_free_result($result);
-        //        echo $query."\n";
                 mysqli_query($mysql, $query);
             }
         }
     }
 
-    $file = "http://www.pistar.uk/downloads/DCS_Hosts.txt";
-    $hosts = getHostFile($file);
+    exec("curl -sSL --fail --connect-timeout 20 --max-time 300 https://raw.githubusercontent.com/kd0oss/hotspot_files/main/DCS_Hosts.txt -o /tmp/DCS_Hosts.txt", $out, $ret);
+    $hosts = file_get_contents("/tmp/DCS_Hosts.txt");
     if ($hosts != "error")
     {
         $lines = explode("\n", $hosts);
@@ -250,7 +218,6 @@ function updateDSTARHosts()
                 else
                     $query = "INSERT INTO modem_host.reflectors SET Nick = '".hostEsc($fields[0])."', ip4 = '".hostEsc($fields[1])."', port = 0, refl_type = 'DSTAR', has_modules = 'yes'";
                 mysqli_free_result($result);
-      //          echo $query."\n";
                 mysqli_query($mysql, $query);
             }
         }
@@ -261,59 +228,33 @@ function updateM17Hosts()
 {
     global $mysql;
 
-    $file = "http://www.pistar.uk/downloads/M17_Hosts.txt";
-    $hosts = getHostFile($file);
-    if ($hosts != "error")
-    {
-        mysqli_query($mysql, "DELETE FROM modem_host.reflectors WHERE refl_type = 'M17' AND status = 'Unlinked'");
-        $lines = explode("\n", $hosts);
-        for ($x = 0; $x < count($lines); $x++)
-        {
-            if (strlen($lines[$x]) > 6 && $lines[$x][0] != '#')
-            {
-                $fields = explode("\t", $lines[$x]);
-                $query = "SELECT * FROM modem_host.reflectors WHERE refl_type = 'M17' AND Nick = '".hostEsc($fields[0])."'";
-                $result = mysqli_query($mysql, $query);
-                if (mysqli_num_rows($result) > 0)
-                    $query = "UPDATE modem_host.reflectors SET ip4 = '".hostEsc($fields[1])."', port = ".(int)$fields[2]." WHERE Nick = '".hostEsc($fields[0])."' AND refl_type = 'M17'";
-                else
-                    $query = "INSERT INTO modem_host.reflectors SET Nick = '".hostEsc($fields[0])."', ip4 = '".hostEsc($fields[1])."', port = ".(int)$fields[2].", refl_type = 'M17', has_modules = 'yes'";
-                mysqli_free_result($result);
-              //  echo $query."\n";
-                mysqli_query($mysql, $query);
-            }
-        }
-    }
-}
+    // JSON list of the M17 reflectors (the same file as M17HostsUpdate.sh)
+    exec("curl -sSL --fail --connect-timeout 20 --max-time 300 https://raw.githubusercontent.com/kd0oss/hotspot_files/main/m17_reflectors.json -o /tmp/m17_reflectors.json", $out, $ret);
+    $lines = file_get_contents("/tmp/m17_reflectors.json");
 
-function updateDMRHosts()
-{
-    global $mysql;
+    $list = json_decode($lines, true);
 
-    $file = "http://www.pistar.uk/downloads/DMR_Hosts.txt";
-    $hosts = getHostFile($file);
-    if ($hosts != "error")
-    {
-        echo $hosts;
+    if (!is_array($list) || !isset($list['data']))
         return;
-        mysqli_query($mysql, "DELETE FROM modem_host.reflectors WHERE refl_type = 'DMR' AND status = 'Unlinked'");
-        $lines = explode("\n", $hosts);
-        for ($x = 0; $x < count($lines); $x++)
-        {
-            if (strlen($lines[$x]) > 6 && $lines[$x][0] != '#')
-            {
-                $fields = explode("\t", $lines[$x]);
-                $query = "SELECT * FROM modem_host.reflectors WHERE refl_type = 'DMR' AND Nick = '".hostEsc($fields[0])."'";
-                $result = mysqli_query($mysql, $query);
-                if (mysqli_num_rows($result) > 0)
-                    $query = "UPDATE modem_host.reflectors SET ip4 = '".hostEsc($fields[1])."', port = ".(int)$fields[2]." WHERE Nick = '".hostEsc($fields[0])."' AND refl_type = 'DMR'";
-                else
-                    $query = "INSERT INTO modem_host.reflectors SET Nick = '".hostEsc($fields[0])."', ip4 = '".hostEsc($fields[1])."', port = ".(int)$fields[2].", refl_type = 'DMR'";
-                mysqli_free_result($result);
-              //  echo $query."\n";
-                mysqli_query($mysql, $query);
-            }
-        }
+
+    mysqli_query($mysql, "DELETE FROM modem_host.reflectors WHERE refl_type = 'M17' AND status = 'Unlinked'");
+    foreach ($list['data']['reflectors'] as $r)
+    {
+        if (!isset($r['designator']) || !isset($r['slug']) || !isset($r['ipv4']) || !isset($r['port']))
+            continue;
+        $nick = mysqli_real_escape_string($mysql, (string)$r['designator']);
+        $ip4 = mysqli_real_escape_string($mysql, (string)$r['ipv4']);
+        $country = (!empty($r['use_xx_prefix'])) ? "XX" : (isset($r['country']) ? (string)$r['country'] : "na");
+        $name = mysqli_real_escape_string($mysql, $country."-".$r['slug']);
+        $country = mysqli_real_escape_string($mysql, substr($country, 0, 2));
+        $query = "SELECT * FROM modem_host.reflectors WHERE refl_type = 'M17' AND Nick = '".$nick."'";
+        $result = mysqli_query($mysql, $query);
+        if (mysqli_num_rows($result) > 0)
+            $query = "UPDATE modem_host.reflectors SET ip4 = '".$ip4."', port = ".(int)$r['port'].", Name = '".$name."', Country = '".$country."' WHERE Nick = '".$nick."' AND refl_type = 'M17'";
+        else
+            $query = "INSERT INTO modem_host.reflectors SET Nick = '".$nick."', ip4 = '".$ip4."', port = ".(int)$r['port'].", Name = '".$name."', Country = '".$country."', refl_type = 'M17'";
+        mysqli_free_result($result);
+        mysqli_query($mysql, $query);
     }
 }
 
@@ -396,8 +337,8 @@ function insertIdFile($path, $separator, $skipFirst, $table)
 
 function updateDMRIds()
 {
-    @unlink("DMRIds.dat");
-    exec("curl -sSL --fail --connect-timeout 20 --max-time 300 http://www.pistar.uk/downloads/DMRIds.dat.gz --user-agent Pi-Star_Pi-Star_20260101 | gunzip -c > DMRIds.dat", $out, $ret);
+    @unlink("/tmp/DMRIds.dat");
+    exec("curl -sSL --fail --connect-timeout 20 --max-time 300 https://raw.githubusercontent.com/kd0oss/hotspot_files/main/DMRIds.dat -o /tmp/DMRIds.dar", $out, $ret);
 
     // The new list is built beside the old one and put in place at once, so the list is never empty or half filled
     // while it loads, and a failed download leaves the old list as it was
@@ -408,14 +349,10 @@ function updateDMRIds()
         return;
     }
 
-    $count = insertIdFile("DMRIds.dat", "\t", false, "dmr_ids_new");
+    $count = insertIdFile("/tmp/DMRIds.dat", ",", false, "dmr_ids_new");
 
-    $users = getHostFile("http://www.pistar.uk/downloads/NXDN.csv");
-    if ($users != "error")
-    {
-        file_put_contents("NXDN.csv", $users);
-        $count += insertIdFile("NXDN.csv", ",", true, "dmr_ids_new");
-    }
+    exec("curl -sSL --fail --connect-timeout 20 --max-time 300 https://raw.githubusercontent.com/kd0oss/hotspot_files/main/nxdn.csv -o /tmp/nxdn.csv", $out, $ret);
+    $count += insertIdFile("/tmp/nxdn.csv", ",", false, "dmr_ids_new");
 
     if ($count < 1000)
     {
@@ -432,36 +369,34 @@ function updateDMRIds()
 function updateYSFHosts()
 {
     global $mysql;
-//sleep(2000);
+
     // JSON list of the YSF reflectors (the same file as YSFHostsUpdate.sh)
-    exec("curl -H 'Authorization: Token f8278d375db51dfcde20be8b30fa7537aebf3af3' https://refcheck.radio/api/hostfile-gate/fetch/json/ysf/ -o  YSFHosts.json", $out, $ret);
-    $lines = file_get_contents("YSFHosts.json");
+    exec("curl -sSL --fail --connect-timeout 20 --max-time 300 https://raw.githubusercontent.com/kd0oss/hotspot_files/main/ysf_reflectors.json -o /tmp/ysf_reflectors.json", $out, $ret);
+    $lines = file_get_contents("/tmp/ysf_reflectors.json");
 
-        $list = json_decode($lines, true);
-        if (!is_array($list) || !isset($list['reflectors']) || !is_array($list['reflectors']))
-            return;
+    $list = json_decode($lines, true);
+    if (!is_array($list) || !isset($list['data']))
+        return;
 
-        mysqli_query($mysql, "DELETE FROM modem_host.reflectors WHERE refl_type = 'YSF' AND status = 'Unlinked'");
-        foreach ($list['reflectors'] as $r)
-        {
-            if (!isset($r['designator']) || !isset($r['name']) || !isset($r['ipv4']) || !isset($r['port']))
-                continue;
-            if (!ctype_digit((string)$r['designator']) || !ctype_digit((string)$r['port']) || (int)$r['port'] == 0)
-                continue;
-            $nick = mysqli_real_escape_string($mysql, (string)$r['designator']);
-            $ip4 = mysqli_real_escape_string($mysql, (string)$r['ipv4']);
-            $country = (!empty($r['use_xx_prefix'])) ? "XX" : (isset($r['country']) ? (string)$r['country'] : "na");
-            $name = mysqli_real_escape_string($mysql, $country."-".$r['name']);
-            $country = mysqli_real_escape_string($mysql, substr($country, 0, 2));
-            $query = "SELECT * FROM modem_host.reflectors WHERE refl_type = 'YSF' AND Nick = '".$nick."'";
-            $result = mysqli_query($mysql, $query);
-            if (mysqli_num_rows($result) > 0)
-                $query = "UPDATE modem_host.reflectors SET ip4 = '".$ip4."', port = ".(int)$r['port'].", Name = '".$name."', Country = '".$country."' WHERE Nick = '".$nick."' AND refl_type = 'YSF'";
-            else
-                $query = "INSERT INTO modem_host.reflectors SET Nick = '".$nick."', ip4 = '".$ip4."', port = ".(int)$r['port'].", Name = '".$name."', Country = '".$country."', refl_type = 'YSF'";
-            mysqli_free_result($result);
-            mysqli_query($mysql, $query);
-        }
+    mysqli_query($mysql, "DELETE FROM modem_host.reflectors WHERE refl_type = 'YSF' AND status = 'Unlinked'");
+    foreach ($list['data']['reflectors'] as $r)
+    {
+        if (!isset($r['designator']) || !isset($r['slug']) || !isset($r['ipv4']) || !isset($r['port']))
+            continue;
+        $nick = mysqli_real_escape_string($mysql, (string)$r['designator']);
+        $ip4 = mysqli_real_escape_string($mysql, (string)$r['ipv4']);
+        $country = (!empty($r['use_xx_prefix'])) ? "XX" : (isset($r['country']) ? (string)$r['country'] : "na");
+        $name = mysqli_real_escape_string($mysql, $country."-".$r['slug']);
+        $country = mysqli_real_escape_string($mysql, substr($country, 0, 2));
+        $query = "SELECT * FROM modem_host.reflectors WHERE refl_type = 'YSF' AND Nick = '".$nick."'";
+        $result = mysqli_query($mysql, $query);
+        if (mysqli_num_rows($result) > 0)
+            $query = "UPDATE modem_host.reflectors SET ip4 = '".$ip4."', port = ".(int)$r['port'].", Name = '".$name."', Country = '".$country."' WHERE Nick = '".$nick."' AND refl_type = 'YSF'";
+        else
+            $query = "INSERT INTO modem_host.reflectors SET Nick = '".$nick."', ip4 = '".$ip4."', port = ".(int)$r['port'].", Name = '".$name."', Country = '".$country."', refl_type = 'YSF'";
+        mysqli_free_result($result);
+        mysqli_query($mysql, $query);
+    }
 }
 
 if ($section == "p25" || $section =="all")

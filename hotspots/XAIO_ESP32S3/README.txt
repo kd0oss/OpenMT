@@ -2,7 +2,7 @@ OpenMT XIAO ESP32-S3 + SX1255 hotspot, version 2.5
 ==================================================
 M17, D-STAR, YSF, NXDN (4800), P25 phase 1 and DMR (simplex).  D-STAR details are in README_DSTAR.txt.
 
-****** This was created using AI based on my OpenMT code base.  ********************
+#######  This firmware was created with Claude AI based on my OpenMT code base.
 
 I used Arduino 1.8.19 making sure to install the XAIO ESP32S3 board libraries.
 

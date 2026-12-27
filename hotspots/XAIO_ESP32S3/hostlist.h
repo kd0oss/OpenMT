@@ -1,12 +1,13 @@
 /*
- * hostlist.h - reads the host files of hostfiles.nz0p.com as they come in
+ * hostlist.h - reads host files with reflectors as they come in: JSON of the DVRef registry, or lines of text
  *
  * The files are large for this board (YSFHosts.json: 450 KB), and most of it is not needed here.  Each piece that arrives
  * is read at once, and only one short line for each reflector is kept:
  *
  *     host <tab> port <tab> number <tab> name <tab> country <newline>
  *
- * number: the talk group (NXDN, P25) or the YSF number; empty for M17.
+ * number: the talk group (NXDN, P25), the YSF number, or the name of an M17 or D-STAR reflector.
+ * For D-STAR the file has lines of "name <tab> address", and the port is 0: it follows from the protocol.
  */
 #ifndef HOSTLIST_H
 #define HOSTLIST_H
@@ -21,6 +22,13 @@ extern "C" {
 
 #define HOSTLIST_HOST       64      /* with the end of the text, as in the settings */
 #define HOSTLIST_NAME       49
+
+typedef enum
+{
+    HOST_NUMBERS,                   /* reflectors with a number and a port */
+    HOST_M17,                       /* the number is a name, and the port can be missing */
+    HOST_DSTAR                      /* only the lines with REF, XRF, DCS and XLX names are kept, not the repeaters */
+} HostKind;
 
 typedef struct
 {
@@ -44,6 +52,9 @@ typedef struct
 
     /* the reader */
     bool         json;              /* false: lines of "name host port" */
+    HostKind     want;
+    bool         remarks;           /* a line with # was seen */
+    unsigned int level;             /* depth of the reflectors, 0 = not seen yet */
     bool         closed;            /* the end of the JSON text was seen */
     unsigned int depth;
     uint8_t      kind[8];           /* '{' or '[' of each level */
@@ -62,10 +73,10 @@ typedef struct
     HostEntry    e;
 } HostReader;
 
-void hostReadBegin(HostReader* r, bool json, char* out, size_t size);
+void hostReadBegin(HostReader* r, bool json, HostKind kind, char* out, size_t size);
 void hostRead(HostReader* r, const char* data, size_t len);
 
-/* true: the file was complete, and at least one reflector was in it */
+/* true: the file was complete, and at least one reflector was in it.  A D-STAR file may have only remarks. */
 bool hostReadEnd(HostReader* r);
 
 #ifdef __cplusplus
