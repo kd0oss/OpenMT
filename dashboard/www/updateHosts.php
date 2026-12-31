@@ -85,12 +85,33 @@ function hostEsc($value)
     return mysqli_real_escape_string($mysql, (string)$value);
 }
 
+/*
+ * downloadFailed()
+ *
+ * Checks the exit status of curl.  After a failed download the file in /tmp is missing or an old one, so the list in
+ * the database stays as it is.
+ *
+ * $ret  - Exit status of curl.
+ * $name - Name of the file, for the message.
+ *
+ * Returns true when the download failed.
+ */
+function downloadFailed($ret, $name)
+{
+    if ($ret == 0)
+        return false;
+    echo "Could not download ".$name." (curl status ".$ret."), keeping the old list.\n";
+    return true;
+}
+
 function updateP25Hosts()
 {
     global $mysql;
 
     // JSON list of the P25 reflectors (the same file as P25HostsUpdate.sh)
     exec("curl -sSL --fail --connect-timeout 20 --max-time 300 https://raw.githubusercontent.com/kd0oss/hotspot_files/main/p25_reflectors.json -o /tmp/p25_reflectors.json", $out, $ret);
+    if (downloadFailed($ret, "p25_reflectors.json"))
+        return;
     $lines = file_get_contents("/tmp/p25_reflectors.json");
 
     $list = json_decode($lines, true);
@@ -125,6 +146,8 @@ function updateNXDNHosts()
 
     // JSON list of the NXDN reflectors (the same file as NXDNHostsUpdate.sh)
     exec("curl -sSL --fail --connect-timeout 20 --max-time 300 https://raw.githubusercontent.com/kd0oss/hotspot_files/main/nxdn_reflectors.json -o /tmp/nxdn_reflectors.json", $out, $ret);
+    if (downloadFailed($ret, "nxdn_reflectors.json"))
+        return;
     $lines = file_get_contents("/tmp/nxdn_reflectors.json");
 
     $list = json_decode($lines, true);
@@ -136,6 +159,7 @@ function updateNXDNHosts()
     {
         if (!isset($r['designator']) || !isset($r['slug']) || !isset($r['ipv4']) || !isset($r['port']))
             continue;
+echo ".";
         $nick = mysqli_real_escape_string($mysql, (string)$r['designator']);
         $ip4 = mysqli_real_escape_string($mysql, (string)$r['ipv4']);
         $country = (!empty($r['use_xx_prefix'])) ? "XX" : (isset($r['country']) ? (string)$r['country'] : "na");
@@ -156,7 +180,17 @@ function updateDSTARHosts()
 {
     global $mysql;
 
+    // all three files first: the old list is only removed when the new one is complete
     exec("curl -sSL --fail --connect-timeout 20 --max-time 300 https://raw.githubusercontent.com/kd0oss/hotspot_files/main/DPlus_WithXRF_Hosts.txt -o /tmp/DPlus_WithXRF_Hosts.txt", $out, $ret);
+    if (downloadFailed($ret, "DPlus_WithXRF_Hosts.txt"))
+        return;
+    exec("curl -sSL --fail --connect-timeout 20 --max-time 300 https://raw.githubusercontent.com/kd0oss/hotspot_files/main/DExtra_NoXRF_Hosts.txt -o /tmp/DExtra_NoXRF_Hosts.txt", $out, $ret);
+    if (downloadFailed($ret, "DExtra_NoXRF_Hosts.txt"))
+        return;
+    exec("curl -sSL --fail --connect-timeout 20 --max-time 300 https://raw.githubusercontent.com/kd0oss/hotspot_files/main/DCS_Hosts.txt -o /tmp/DCS_Hosts.txt", $out, $ret);
+    if (downloadFailed($ret, "DCS_Hosts.txt"))
+        return;
+
     $hosts = file_get_contents("/tmp/DPlus_WithXRF_Hosts.txt");
     if ($hosts != "error")
     {
@@ -179,7 +213,6 @@ function updateDSTARHosts()
         }
     }
 
-    exec("curl -sSL --fail --connect-timeout 20 --max-time 300 https://raw.githubusercontent.com/kd0oss/hotspot_files/main/DExtra_NoXRF_Hosts.txt -o /tmp/DExtra_NoXRF_Hosts.txt", $out, $ret);
     $hosts = file_get_contents("/tmp/DExtra_NoXRF_Hosts.txt");
     if ($hosts != "error")
     {
@@ -201,7 +234,6 @@ function updateDSTARHosts()
         }
     }
 
-    exec("curl -sSL --fail --connect-timeout 20 --max-time 300 https://raw.githubusercontent.com/kd0oss/hotspot_files/main/DCS_Hosts.txt -o /tmp/DCS_Hosts.txt", $out, $ret);
     $hosts = file_get_contents("/tmp/DCS_Hosts.txt");
     if ($hosts != "error")
     {
@@ -230,19 +262,21 @@ function updateM17Hosts()
 
     // JSON list of the M17 reflectors (the same file as M17HostsUpdate.sh)
     exec("curl -sSL --fail --connect-timeout 20 --max-time 300 https://raw.githubusercontent.com/kd0oss/hotspot_files/main/m17_reflectors.json -o /tmp/m17_reflectors.json", $out, $ret);
+    if (downloadFailed($ret, "m17_reflectors.json"))
+        return;
     $lines = file_get_contents("/tmp/m17_reflectors.json");
 
     $list = json_decode($lines, true);
 
-    if (!is_array($list) || !isset($list['data']))
-        return;
-
+//    if (!is_array($list) || !isset($list['data']))
+  //      return;
+echo "here 1..";
     mysqli_query($mysql, "DELETE FROM modem_host.reflectors WHERE refl_type = 'M17' AND status = 'Unlinked'");
     foreach ($list['data']['reflectors'] as $r)
     {
         if (!isset($r['designator']) || !isset($r['slug']) || !isset($r['ipv4']) || !isset($r['port']))
             continue;
-        $nick = mysqli_real_escape_string($mysql, (string)$r['designator']);
+echo "here 2..";        $nick = mysqli_real_escape_string($mysql, (string)$r['designator']);
         $ip4 = mysqli_real_escape_string($mysql, (string)$r['ipv4']);
         $country = (!empty($r['use_xx_prefix'])) ? "XX" : (isset($r['country']) ? (string)$r['country'] : "na");
         $name = mysqli_real_escape_string($mysql, $country."-".$r['slug']);
@@ -250,9 +284,10 @@ function updateM17Hosts()
         $query = "SELECT * FROM modem_host.reflectors WHERE refl_type = 'M17' AND Nick = '".$nick."'";
         $result = mysqli_query($mysql, $query);
         if (mysqli_num_rows($result) > 0)
-            $query = "UPDATE modem_host.reflectors SET ip4 = '".$ip4."', port = ".(int)$r['port'].", Name = '".$name."', Country = '".$country."' WHERE Nick = '".$nick."' AND refl_type = 'M17'";
+            $query = "UPDATE modem_host.reflectors SET ip4 = '".$ip4."', port = ".(int)$r['port'].", Name = '".$name."', Country = '".$country."', has_modules = 'yes' WHERE Nick = '".$nick."' AND refl_type = 'M17'";
         else
             $query = "INSERT INTO modem_host.reflectors SET Nick = '".$nick."', ip4 = '".$ip4."', port = ".(int)$r['port'].", Name = '".$name."', Country = '".$country."', refl_type = 'M17', has_modules = 'yes'";
+echo $query."\n";
         mysqli_free_result($result);
         mysqli_query($mysql, $query);
     }
@@ -338,7 +373,10 @@ function insertIdFile($path, $separator, $skipFirst, $table)
 function updateDMRIds()
 {
     @unlink("/tmp/DMRIds.dat");
-    exec("curl -sSL --fail --connect-timeout 20 --max-time 300 https://raw.githubusercontent.com/kd0oss/hotspot_files/main/DMRIds.dat -o /tmp/DMRIds.dar", $out, $ret);
+    exec("curl -sSL --fail --connect-timeout 20 --max-time 300 https://raw.githubusercontent.com/kd0oss/hotspot_files/main/DMRIds.dat -o /tmp/DMRIds.dat", $out, $ret);
+
+    if (downloadFailed($ret, "DMRIds.dat"))
+        return;
 
     // The new list is built beside the old one and put in place at once, so the list is never empty or half filled
     // while it loads, and a failed download leaves the old list as it was
@@ -352,6 +390,11 @@ function updateDMRIds()
     $count = insertIdFile("/tmp/DMRIds.dat", ",", false, "dmr_ids_new");
 
     exec("curl -sSL --fail --connect-timeout 20 --max-time 300 https://raw.githubusercontent.com/kd0oss/hotspot_files/main/nxdn.csv -o /tmp/nxdn.csv", $out, $ret);
+    if (downloadFailed($ret, "nxdn.csv"))
+    {
+        dbExec("DROP TABLE IF EXISTS modem_host.dmr_ids_new");
+        return;
+    }
     $count += insertIdFile("/tmp/nxdn.csv", ",", false, "dmr_ids_new");
 
     if ($count < 1000)
@@ -372,6 +415,8 @@ function updateYSFHosts()
 
     // JSON list of the YSF reflectors (the same file as YSFHostsUpdate.sh)
     exec("curl -sSL --fail --connect-timeout 20 --max-time 300 https://raw.githubusercontent.com/kd0oss/hotspot_files/main/ysf_reflectors.json -o /tmp/ysf_reflectors.json", $out, $ret);
+    if (downloadFailed($ret, "ysf_reflectors.json"))
+        return;
     $lines = file_get_contents("/tmp/ysf_reflectors.json");
 
     $list = json_decode($lines, true);

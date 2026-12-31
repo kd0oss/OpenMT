@@ -30,6 +30,7 @@
 --   service control:           services, service_commands, system_actions
 --   host list updates:         host_update_sections, host_update_runs
 --   firmware tab:              firmware_runs, firmware_files, firmware_presets, firmware_flash_runs, firmware_flasher
+--   setup wizard:              setup_runs, setup_worker, setup_profiles
 --
 -- The only other file is db/modem_display_type.sql, a one-time change for a database made before the Modem tab
 -- used display_type; a new database does not need it.
@@ -139,8 +140,7 @@ CREATE TABLE IF NOT EXISTS `dmr_ids` (
   `Callsign` varchar(10) DEFAULT NULL,
   `Name` varchar(40) DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `idx_dmr_id` (`DMR_Id`),
-  KEY `idx_callsign` (`Callsign`)
+  KEY `idx_dmr_id` (`DMR_Id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
@@ -307,7 +307,6 @@ INSERT IGNORE INTO services (unit, label, description, sort_order) VALUES
   ('dstar-gateway.service','D-STAR gateway',   'D-STAR reflector gateway',                        21),
   ('dmr-host.service',     'DMR host',         'DMR protocol host',                               30),
   ('dmr-gateway.service',  'DMR gateway',      'DMR network gateway',                             31),
-  ('cross-gateway.service','Cross gateway',    'DMR radio on YSF and NXDN reflectors',            32),
   ('p25-host.service',     'P25 host',         'P25 protocol host',                               40),
   ('p25-gateway.service',  'P25 gateway',      'P25 reflector gateway',                           41),
   ('nxdn-host.service',    'NXDN host',        'NXDN protocol host',                              50),
@@ -437,6 +436,37 @@ CREATE TABLE IF NOT EXISTS firmware_flasher (
   updated datetime    DEFAULT NULL COMMENT 'Written by the firmware flasher every few seconds',
   PRIMARY KEY (id)
 ) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Heartbeat of the firmware flasher';
+
+--
+-- setup wizard: the page (setup.html) writes a request into setup_runs, tools/setup/setup.php (runs as root) does it and writes the log and the result back; setup_worker holds its heartbeat and what it found on the computer; setup_profiles keeps the settings of a modem that was replaced, for the day it comes back
+--
+
+CREATE TABLE IF NOT EXISTS setup_runs (
+  id       int(11)      NOT NULL AUTO_INCREMENT,
+  kind     varchar(10)  NOT NULL COMMENT 'detect, apply or undo',
+  request  text         NOT NULL COMMENT 'The answers as JSON; emptied when the request is done',
+  state    varchar(10)  NOT NULL DEFAULT 'queued' COMMENT 'queued, running, done, failed or expired',
+  started  datetime     DEFAULT NULL,
+  updated  datetime     DEFAULT NULL COMMENT 'Heartbeat of the running request',
+  finished datetime     DEFAULT NULL,
+  result   text         DEFAULT NULL COMMENT 'JSON',
+  log      mediumtext   DEFAULT NULL,
+  PRIMARY KEY (id)
+) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Requests of the setup page';
+
+CREATE TABLE IF NOT EXISTS setup_worker (
+  id      int(11)     NOT NULL,
+  updated datetime    DEFAULT NULL COMMENT 'Written by the setup program every few seconds',
+  facts   mediumtext  DEFAULT NULL COMMENT 'What it found on the computer, as JSON',
+  PRIMARY KEY (id)
+) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Heartbeat of the setup program';
+
+CREATE TABLE IF NOT EXISTS setup_profiles (
+  profile varchar(20) NOT NULL COMMENT 'Modem, as in dashboard/www/setupPlan.php',
+  saved   datetime    DEFAULT NULL,
+  data    mediumtext  NOT NULL COMMENT 'Its settings as JSON',
+  PRIMARY KEY (profile)
+) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Settings of the modems that were replaced';
 
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;

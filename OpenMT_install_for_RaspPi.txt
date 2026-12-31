@@ -10,6 +10,18 @@
 # The service files and the examples below assume the user "pi" and the OpenMT
 # directory /home/pi/OpenMT. If yours differ, edit the paths in the .service files.
 
+######## The short way: the setup wizard ##########
+#     sudo apt update
+#     sudo apt install git
+#     git clone https://github.com/kd0oss/OpenMT.git
+#     cd OpenMT
+#     sudo ./openmt-setup
+# It does what the rest of this file describes: packages, database, dashboard, web server, the bridge for your
+# modem, the programs of the modes you choose, their service files and the boot settings of the Pi. Run it again
+# to change the modem or the modes, or use Settings -> Setup in the dashboard. See tools/setup/README.txt.
+# The DMR and NXDN IDs and the reflector lists are loaded afterwards (Settings -> Services, "Update host lists").
+# The rest of this file is the installation by hand.
+
 sudo apt update
 sudo apt upgrade
 

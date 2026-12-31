@@ -137,6 +137,17 @@ typedef struct
 static Conn      conns[MAX_CONN];
 static int       activeConn = -1;       /* -1: idle */
 
+/* Speed of the modem port.  The "baud" setting is shared by all the bridges, so after another modem was used it can be one this
+ * modem does not talk at (an MMDVM_HS board: 115200), and then nothing at all is received.  A modem that has not answered for
+ * this long is tried at the other speeds, one after the other, until it does. */
+#ifndef BAUD_WAIT_MS
+#define BAUD_WAIT_MS 4000U
+#endif
+#define BAUD_TRY_MS  1500U
+static bool      modemSeen = false;     /* a version or status answer has come */
+static unsigned  portBaud  = 0;         /* speed the port is open at */
+static uint64_t  baudClock = 0;         /* when it was opened at that speed */
+
 /* Transmit queue (whole MMDVM frames) and its pacing. */
 #ifndef TX_TIMEOUT_MS
 #define TX_TIMEOUT_MS 300000U           /* default of the "txTimeout" setting (seconds there), 0 = never */
@@ -610,6 +621,67 @@ static void startModem(void)
     sendFrequency();
     usleep(10000);
     writeAll(version, 3);
+}
+
+/*
+ * searchBaud()
+ *
+ * Opens the modem port at the next speed when the modem has not answered at this one.  Does nothing once it has.
+ *
+ * Parameters: none.
+ *
+ * Returns: false if the port could not be opened again.
+ */
+static bool searchBaud(void)
+{
+    static const unsigned speeds[] = {115200U, 460800U, 230400U, 921600U};
+    static unsigned       tried    = 0;     /* speeds other than the setting that were tried */
+    const unsigned        count    = sizeof(speeds) / sizeof(speeds[0]);
+    static unsigned       next     = 0;
+    char                  devPath[64];
+
+    if (modemSeen || nowMs() - baudClock < (tried == 0 ? BAUD_WAIT_MS : BAUD_TRY_MS))
+        return true;
+
+    if (tried == 0)
+        fprintf(stderr, "mmdvm_bridge: no answer from the modem on /dev/%s at %u baud, trying other speeds\n", cfg.port, portBaud);
+    else if (tried == count)
+        fprintf(stderr, "mmdvm_bridge: no answer from the modem on /dev/%s at any speed. Check the \"port\" setting, that nothing "
+                "else uses the port, and that the board runs MMDVM firmware. Still trying.\n", cfg.port);
+
+    if (speeds[next % count] == portBaud)
+        next++;
+    portBaud = speeds[next++ % count];
+    tried++;
+
+    snprintf(devPath, sizeof(devPath), "/dev/%s", cfg.port);
+    close(modemFd);
+    modemFd = bridgeOpenSerial(devPath, portBaud);
+    if (modemFd < 0)
+        return false;
+    modemLen = 0;
+    startModem();
+    baudClock = nowMs();
+    return true;
+}
+
+/*
+ * modemAnswered()
+ *
+ * Notes that the modem talks at the speed the port is open at.
+ *
+ * Parameters: none.
+ *
+ * Returns: nothing.
+ */
+static void modemAnswered(void)
+{
+    if (modemSeen)
+        return;
+    modemSeen = true;
+    if (portBaud != cfg.baud)
+        fprintf(stderr, "mmdvm_bridge: the modem answers at %u baud, not at the %u of the \"baud\" setting. Using %u; change the "
+                "setting to skip this search.\n", portBaud, cfg.baud, portBaud);
 }
 
 /*
@@ -1356,6 +1428,9 @@ static void handleModemFrame(const uint8_t* f, size_t len)
     }
     if (type == MMDVM_VERSION)
     {
+        if (len > 4)
+            modemAnswered();
+
         char text[256];
         size_t tl = len > 4 ? len - 4 : 0;
 
@@ -1372,6 +1447,8 @@ static void handleModemFrame(const uint8_t* f, size_t len)
            when it should not be shows up in the log (state 2 is DMR; flag bit 0 is the transmitter) */
         if (len > 5)
         {
+            modemAnswered();
+
             static int lastState = -1, lastFlags = -1;
 
             modemKeyed = (f[5] & 0x01U) != 0;
@@ -1713,6 +1790,8 @@ int main(int argc, char** argv)
         tcflush(modemFd, TCIOFLUSH);    /* what the firmware said while it started is not for the host */
     startModem();
     statusClock = nowMs();
+    portBaud    = cfg.baud;
+    baudClock   = statusClock;
 
     while (running)
     {
@@ -1755,6 +1834,8 @@ int main(int argc, char** argv)
         }
         runPending();
         pace();
+        if (!searchBaud())
+            break;
     }
 
     unlink(link);

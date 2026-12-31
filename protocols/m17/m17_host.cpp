@@ -197,6 +197,7 @@ uint16_t    m17bufferPtr;
 uint16_t    m17minSyncPtr;
 uint16_t    m17maxSyncPtr;
 q31_t       m17maxCorr;
+unsigned    dbgSyncs = 0U;              /* sync words found since the last level report (debug) */
 uint16_t    m17lostCount;
 uint8_t     m17countdown;
 M17RX_STATE m17nextState;
@@ -1086,6 +1087,41 @@ void decodeFrame(const char* type, uint8_t* buffer, uint8_t length, bool isNet)
 
 
 /*
+ * debugLevels()
+ *
+ * With debug on, reports once a second what arrives from the modem: the peak of the samples as they come,
+ * the peak after rxLevel and the receive filter, and how many sync words were found.
+ *
+ * Parameters:
+ *   in     - Two samples as they came from the modem.
+ *   out    - The same two after the level setting and the receive filter.
+ *
+ * Returns: nothing.
+ */
+static void debugLevels(const q15_t* in, const q15_t* out)
+{
+    static unsigned count   = 0U;
+    static int      inPeak  = 0;
+    static int      outPeak = 0;
+
+    for (uint8_t i = 0U; i < 2U; i++)
+    {
+        inPeak  = MAX(inPeak, abs((int)in[i]));
+        outPeak = MAX(outPeak, abs((int)out[i]));
+    }
+    count += 2U;
+    if (count < 24000U)
+        return;
+
+    fprintf(stderr, "M17 RX: peak %d from the modem, %d after rxLevel %u and the filter, %u sync word(s)%s\n", inPeak, outPeak,
+            (unsigned)rxLevel, dbgSyncs, currentTxSource == TX_NET ? ", network call on" : "");
+    count    = 0U;
+    inPeak   = 0;
+    outPeak  = 0;
+    dbgSyncs = 0U;
+}
+
+/*
  * samples()
  *
  * Feeds filtered samples to the receiver: each sample is added to the bit
@@ -1159,6 +1195,7 @@ void processNone(q15_t sample)
             m17averagePtr = NOAVEPTR;
 
             m17countdown = 5U;
+            dbgSyncs++;
 
             if (ret1) m17nextState = M17RXS_LINK_SETUP;
             if (ret2) m17nextState = M17RXS_STREAM;
@@ -1513,17 +1550,18 @@ void calculateLevels(uint16_t start, uint16_t count)
             m17averagePtr = 0U;
     }
 
-    m17centerVal = 0;
-    m17thresholdVal = 0;
+    /* the sum of 16 levels does not fit in 16 bits when the signal is strong */
+    q31_t centerSum    = 0;
+    q31_t thresholdSum = 0;
 
     for (uint8_t i = 0U; i < 16U; i++)
     {
-        m17centerVal += m17center[i];
-        m17thresholdVal += m17threshold[i];
+        centerSum    += m17center[i];
+        thresholdSum += m17threshold[i];
     }
 
-    m17centerVal >>= 4;
-    m17thresholdVal >>= 4;
+    m17centerVal    = (q15_t)(centerSum >> 4);
+    m17thresholdVal = (q15_t)(thresholdSum >> 4);
 }
 
 /*
@@ -2343,6 +2381,7 @@ void* startClient(void *arg)
             for (uint16_t i = 8; i < respLen; i = i + 4)
             {
                 memcpy(in, buffer + i, 4);
+                const q15_t raw[2] = {in[0], in[1]};
                 q31_t res1 = in[0] * (rxLevel * 128);
                 in[0] = __SSAT((res1 >> 15), 16);
                 res1 = in[1] * (rxLevel * 128);
@@ -2372,6 +2411,9 @@ void* startClient(void *arg)
                 }
                 else
                     arm_fir_fast_q15(&m17rrc05Filter, in, smp, 2);
+
+                if (debugM)
+                    debugLevels(raw, smp);
 
                 samples(smp, 2);
             }

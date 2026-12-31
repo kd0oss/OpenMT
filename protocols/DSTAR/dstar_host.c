@@ -47,6 +47,7 @@
 #include <time.h>
 #include <tools.h>
 #include <unistd.h>
+#include "dstar_call.h"
 #include "dstar_gps.h"
 #include "dstar_slowdata.h"
 #include "dstar_fec.h"
@@ -532,6 +533,13 @@ uint16_t startPtr;
 uint16_t syncPtr;
 uint16_t minSyncPtr;
 uint16_t maxSyncPtr;
+uint32_t syncAge;                       /* samples since the last data sync */
+
+/* Samples from one data sync to the next: every 21st voice frame has one */
+#define DATA_SYNC_PERIOD    (21U * DSTAR_DATA_LENGTH_SAMPLES)
+/* How much sooner than that it is looked for (100 ms): when samples were lost it comes early */
+#define DATA_SYNC_EARLY     2400U
+#define DATA_SYNC_NOT_YET   0xFFFFFFFFU /* no data sync in this call so far */
 q31_t maxFrameCorr;
 q31_t maxDataCorr;
 uint16_t frameCount;
@@ -859,6 +867,7 @@ void reset()
     syncPtr      = NOENDPTR;
     minSyncPtr   = NOENDPTR;
     maxSyncPtr   = NOENDPTR;
+    syncAge      = DATA_SYNC_NOT_YET;
     frameCount   = 0U;
     countdown    = 0U;
     rssiAccum    = 0U;
@@ -1420,6 +1429,7 @@ void processNone(q15_t sample)
     ret = correlateDataSync();
     if (ret)
     {
+        syncAge = 0U;
         rxState = DSRXS_DATA;
     }
 }
@@ -1599,9 +1609,36 @@ void decodeHeader(q15_t sample)
         syncPtr    = 471U;
         maxSyncPtr = 472U;
         minSyncPtr = 470U;
+        syncAge    = DATA_SYNC_NOT_YET;
 
         rxState = DSRXS_DATA;
     }
+}
+
+/*
+ * findDataSync()
+ *
+ * Looks for a data sync away from its place.  When samples are lost between the modem and this host, everything behind
+ * the gap is out of step: the frames are cut in the wrong place and hold noise, and the next sync is not where it is
+ * expected.  A sync without a wrong bit is taken wherever it comes, and the call goes on in step with it.  Before this
+ * the noise went on until the call was ended for lack of a sync, 75 frames later, and began again as a new one.
+ *
+ * Parameters: none.
+ *
+ * Returns: nothing.
+ */
+static void findDataSync(void)
+{
+    if (((bitBuffer[bitPtr] ^ DSTAR_DATA_SYNC_DATA) & DSTAR_DATA_SYNC_MASK) != 0U || !correlateDataSync())
+        return;
+
+    if (syncAge != DATA_SYNC_NOT_YET)
+    {
+        uint32_t lost = (DATA_SYNC_PERIOD - syncAge % DATA_SYNC_PERIOD) % DATA_SYNC_PERIOD;
+
+        fprintf(stderr, "DSTAR: back in step, the data sync came about %u samples early: that many from the modem were lost\n", (unsigned)lost);
+    }
+    syncAge = 0U;
 }
 
 /*
@@ -1633,15 +1670,23 @@ void decodeData()
         return;
     }
 
+    if (syncAge != DATA_SYNC_NOT_YET)
+        syncAge++;
+
+    bool expected;
     if (minSyncPtr < maxSyncPtr)
-    {
-        if (dataPtr >= minSyncPtr && dataPtr <= maxSyncPtr)
-            correlateDataSync();
-    }
+        expected = dataPtr >= minSyncPtr && dataPtr <= maxSyncPtr;
     else
+        expected = dataPtr >= minSyncPtr || dataPtr <= maxSyncPtr;
+
+    if (expected)
     {
-        if (dataPtr >= minSyncPtr || dataPtr <= maxSyncPtr)
-            correlateDataSync();
+        if (correlateDataSync())
+            syncAge = 0U;
+    }
+    else if (syncAge >= DATA_SYNC_PERIOD - DATA_SYNC_EARLY)
+    {
+        findDataSync();
     }
 
     if (frameCount >= MAX_FRAMES)
@@ -2553,6 +2598,8 @@ void processHeader(uint8_t* data, uint8_t length, bool isNet)
             headerSent = true;
         }
     }
+    else if (!isNet)
+        fprintf(stderr, "DSTAR header from %s ignored: its RPT1 [%s] is not this station's RPT1 [%s]\n", myCall, rpt1Call, station_rpt1Call);
 }
 
 /*
@@ -4012,9 +4059,12 @@ int main(int argc, char** argv)
     readHostConfigDefault(modemName, "config", "txFrequency", "input", "444900000", modem_txFrequency, sizeof(modem_txFrequency));
 
     readHostConfigDefault(modemName, "main", "callsign", "none", "N0CALL", station_myCall, sizeof(station_myCall));
-    readHostConfig(modemName, "DSTAR", "rpt1Call", rpt1Call);
-    readHostConfig(modemName, "DSTAR", "rpt1Call", station_rpt1Call);
-    readHostConfig(modemName, "DSTAR", "rpt2Call", station_rpt2Call);
+    char call[40];
+    readHostConfigN(modemName, "DSTAR", "rpt1Call", call, sizeof(call));
+    dstarRepeaterCall(call, station_rpt1Call);
+    strcpy(rpt1Call, station_rpt1Call);
+    readHostConfigN(modemName, "DSTAR", "rpt2Call", call, sizeof(call));
+    dstarRepeaterCall(call, station_rpt2Call);
 
     readHostConfig(modemName, "DSTAR", "rxLevel", tmp);
     rxLevel = atoi(tmp);

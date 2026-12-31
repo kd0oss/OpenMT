@@ -1046,6 +1046,91 @@ if ($command == "getSystemActions")
     echo json_encode(array('actions' => $rows), JSON_INVALID_UTF8_SUBSTITUTE);
 }
 else
+if ($command == "getSetup")
+{
+    /* What the setup page (setup.html) needs: the lists of modems and modes, the present setup, what the setup
+       program (tools/setup, root) found on the computer, and the latest request.  Passwords are not sent. */
+    global $mysql;
+    manage_require_auth();
+    header('Content-Type: application/json');
+    require_once __DIR__ . '/setupPlan.php';
+
+    $worker = suRows($mysql, "SELECT TIMESTAMPDIFF(SECOND, updated, NOW()) AS age, facts FROM modem_host.setup_worker WHERE id = 1");
+    $last = suRows($mysql, "SELECT id, kind, state FROM modem_host.setup_runs ORDER BY id DESC LIMIT 1");
+    $plain = suRows($mysql, "SELECT username FROM modem_host.auth WHERE username = 'admin' AND password = PASSWORD('admin')");
+    $facts = count($worker) > 0 ? json_decode((string)$worker[0]['facts'], true) : null;
+    echo json_encode(array('modems' => suModems(), 'modes' => suModes(), 'current' => suCurrent($mysql), 'facts' => is_array($facts) ? $facts : null,
+                           'alive' => count($worker) > 0 && $worker[0]['age'] !== null && (int)$worker[0]['age'] <= 20,
+                           'last' => count($last) > 0 ? $last[0] : null, 'plainLogin' => count($plain) > 0), JSON_INVALID_UTF8_SUBSTITUTE);
+}
+else
+if ($command == "planSetup" || $command == "startSetup")
+{
+    /* planSetup checks the answers of the setup page and says what would be done.  startSetup stores a request in
+       modem_host.setup_runs; the setup program checks it again and does it.  A custom header is required so that
+       another web site cannot send this for a logged in person. */
+    global $mysql;
+    manage_require_auth();
+    header('Content-Type: application/json');
+    require_once __DIR__ . '/setupPlan.php';
+
+    $kind = $command == "planSetup" ? 'apply' : (string)($_POST['kind'] ?? '');
+    $answers = json_decode((string)($_POST['answers'] ?? ''), true);
+    $check = $kind === 'apply' ? suCheck($answers, suCurrent($mysql)) : array('ok' => true);
+    $worker = suRows($mysql, "SELECT facts FROM modem_host.setup_worker WHERE id = 1 AND TIMESTAMPDIFF(SECOND, updated, NOW()) <= 20");
+
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST' || ($_SERVER['HTTP_X_OPENMT'] ?? '') !== '1' || !in_array($kind, array('detect', 'apply', 'undo'), true))
+        echo json_encode(array('error' => 'Invalid request'));
+    else
+    if (!$check['ok'])
+        echo json_encode(array('error' => $check['error'], 'field' => $check['field']));
+    else
+    if ($command == "planSetup")
+    {
+        $facts = count($worker) > 0 ? json_decode($worker[0]['facts'], true) : null;
+        $plan = suPlan($check['ans'], suCurrent($mysql), is_array($facts) ? $facts : array());
+        echo json_encode(array('steps' => $plan['steps'], 'reboot' => $plan['reboot'], 'warnings' => $check['warnings']), JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+    else
+    if (count($worker) == 0)
+        echo json_encode(array('error' => 'The setup program is not running on the Pi:  sudo systemctl enable --now openmt-setup'));
+    else
+    {
+        $lock = suRows($mysql, "SELECT GET_LOCK('openmt_setup_request', 5) AS ok");
+        $busy = suRows($mysql, "SELECT id FROM modem_host.setup_runs WHERE state IN ('queued', 'running') AND TIMESTAMPDIFF(SECOND, IFNULL(updated, started), NOW()) <= 120");
+        if (count($lock) == 0 || (int)$lock[0]['ok'] != 1 || count($busy) > 0)
+            echo json_encode(array('error' => 'Another setup is running. Wait until it has finished.'));
+        else
+        {
+            mysqli_query($mysql, "DELETE FROM modem_host.setup_runs WHERE started < DATE_SUB(NOW(), INTERVAL 30 DAY)");
+            $request = $kind === 'apply' ? json_encode(array_merge($check['ans'], array('rebuild' => !empty($answers['rebuild']))), JSON_INVALID_UTF8_SUBSTITUTE) : '';
+            if (db_exec($mysql, "INSERT INTO modem_host.setup_runs (kind, request, state, started, updated) VALUES (?, ?, 'queued', NOW(), NOW())", "ss", array($kind, $request)))
+                echo json_encode(array('id' => (int)mysqli_insert_id($mysql)));
+            else
+                echo json_encode(array('error' => 'Could not store the request'));
+        }
+        mysqli_query($mysql, "SELECT RELEASE_LOCK('openmt_setup_request')");
+    }
+}
+else
+if ($command == "getSetupRun")
+{
+    /* State, log and result of one request of the setup page. */
+    global $mysql;
+    manage_require_auth();
+    header('Content-Type: application/json');
+    require_once __DIR__ . '/setupPlan.php';
+
+    $r = suRows($mysql, "SELECT id, kind, state, IFNULL(log, '') AS log, result, TIMESTAMPDIFF(SECOND, updated, NOW()) AS age FROM modem_host.setup_runs WHERE id = " . (int)($_GET['id'] ?? 0));
+    if (count($r) == 0)
+        echo json_encode(array('error' => 'Unknown request'));
+    else
+    {
+        $r[0]['result'] = json_decode((string)$r[0]['result'], true);
+        echo json_encode($r[0], JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+}
+else
 if ($command == "getServiceResult")
 {
     /* Result of one request: null while the service manager has not finished it. */

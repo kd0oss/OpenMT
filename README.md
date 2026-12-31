@@ -54,7 +54,6 @@ OpenMT			-- project root
 	protocols
 		DMR		-- DMR protocol service program
 			gateway	-- DMR gateway program
-		CROSS		-- DMR cross mode gateway: DMR radio on YSF and NXDN reflectors
 		DSTAR		-- DSTAR protocol service program
 			gateway	-- DSTAR gateway to IRCDDBGateway daemon
 		m17		-- M17 open source protocol service program
@@ -158,6 +157,10 @@ with regards to adding new radio protocols and services.
 	kept in `modem_host.host_update_sections` (created by `db/openmt.sql`), either the ticked ones or all,
 	and shows the log while it runs. `updateHosts.php` and `updateHostsRun.php` only run from the command line;
 	the web server starts the runner in the background.
+- **Setup wizard**:
+	`sudo ./openmt-setup` installs the base on a new Pi and asks for the modem, the frequencies, the station and the modes.
+	Run it again to change the modem. The same wizard is a page of the dashboard (Settings -> Setup, `setup.html`).
+	It can look for the modem, and `--undo` puts back the setup from before. See tools/setup/README.txt.
 - **Hosts and gateways on other machines**:
 	Every host and gateway takes `-a <address>` (dotted IPv4 address or host name, default `127.0.0.1`).
 	A host uses it to find Modem_Host, a gateway to find its protocol host, so the pieces can run on different machines.

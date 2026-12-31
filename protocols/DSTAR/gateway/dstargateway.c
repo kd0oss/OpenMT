@@ -45,6 +45,7 @@
 #include <tools.h>
 #include <unistd.h>
 
+#include "../dstar_call.h"
 #include "../dstar_gps.h"
 #include "../dstar_slowdata.h"
 #include "../dstar_jitter.h"
@@ -165,6 +166,25 @@ typedef union crc
     unsigned char m_crc8[2];
 } m_crc;
 m_crc mcrc;
+
+/*
+ * readRepeaterCall()
+ *
+ * Reads rpt1Call or rpt2Call from the D-STAR settings, in the form it has in a header.
+ *
+ * Parameters:
+ *   key  - Setting name.
+ *   call - Receives the call, at most 8 characters and a zero byte.
+ *
+ * Returns: nothing.
+ */
+static void readRepeaterCall(const char* key, char call[9])
+{
+    char text[40] = "";
+
+    if (readHostConfigN(modemName, "DSTAR", key, text, sizeof(text)))
+        dstarRepeaterCall(text, call);
+}
 
 /*
  * error()
@@ -1552,8 +1572,8 @@ void hostReadLoop(int sockfd)
         {
             if (buffer[8] == COMM_UPDATE_CONF)
             {
-                readHostConfig(modemName, "DSTAR", "rpt1Call", rpt1Call);
-                readHostConfig(modemName, "DSTAR", "rpt2Call", rpt2Call);
+                readRepeaterCall("rpt1Call", rpt1Call);
+                readRepeaterCall("rpt2Call", rpt2Call);
                 readHostConfig(modemName, "main", "callsign", myCall);
                 uint8_t buf[4];
                 buf[0] = 0x61;
@@ -1833,8 +1853,8 @@ int main(int argc, char** argv)
     //   RingBuffer_Init(&reflTxBuffer, 800);
     RingBuffer_Init(&txBuffer, 800);
 
-    readHostConfig(modemName, "DSTAR", "rpt1Call", rpt1Call);
-    readHostConfig(modemName, "DSTAR", "rpt2Call", rpt2Call);
+    readRepeaterCall("rpt1Call", rpt1Call);
+    readRepeaterCall("rpt2Call", rpt2Call);
     readHostConfig(modemName, "DSTAR", "callsign", myCall);
     char tmp[15];
     readHostConfig(modemName, "DSTAR", "gwPortOut", tmp);

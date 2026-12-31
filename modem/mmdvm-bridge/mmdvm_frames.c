@@ -479,7 +479,9 @@ size_t serviceFromMmdvm(const uint8_t* frame, size_t frameLen, uint8_t* out, Pro
             return n + 4;
 
         case TYPE_P25_LDU:
-            if (frame[3] != 1 || (n != 222 && n != 220))
+            /* the flag in frame[3] is 0 when the modem did not see the sync of this LDU but is still in step with the call;
+               the voice in it is as good as in any other, and the host checks the NID itself */
+            if (frame[3] > 1 || (n != 222 && n != 220))
                 return 0;
             wrap(out, 0xE0, "P25L");
             memcpy(out + 8, frame + 4, 216);

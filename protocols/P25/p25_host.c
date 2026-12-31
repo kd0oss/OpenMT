@@ -51,13 +51,10 @@
 #include <dsp_compat.h> //<arm_math.h>
 
 #include "p25_func.h"
+#include "p25_rx.h"
 
 #define VERSION "2025-12-28"
 #define BUFFER_SIZE 500
-
-q31_t          DC_FILTER[]      = {3367972, 0, 3367972, 0, 2140747704, 0}; // {b0, 0, b1, b2, -a1, -a2}
-const uint32_t DC_FILTER_STAGES = 1U; // One Biquad stage
-bool           USE_DC_FILTER    = true;
 
 char MODE_NAME[11]   = "P25";
 char MODEM_TYPE[6]   = "4FSK";
@@ -124,7 +121,6 @@ uint8_t  duration            = 0;
 uint8_t  p25_space           = 0;
 bool     txOn                = false;
 uint16_t modeHang            = 30000;
-uint8_t  rxLevel             = 50;
 uint8_t  txLevel             = 50;
 uint8_t  rfPower             = 128;
 time_t   start_time;
@@ -162,25 +158,7 @@ const uint8_t SETMODE[] = {0x61, 0x00, 0x05, 0x01, COMM_SET_MODE};
 const uint8_t SETIDLE[] = {0x61, 0x00, 0x05, 0x01, COMM_SET_IDLE};
 
 enum P25RX_STATE p25state;
-uint32_t    p25bitBuffer[P25_RADIO_SYMBOL_LENGTH];
-q15_t       p25buffer[P25_LDU_FRAME_LENGTH_SAMPLES];
-uint16_t    p25bitPtr;
-uint16_t    p25dataPtr;
-uint16_t    p25hdrStartPtr;
-uint16_t    p25lduStartPtr;
-uint16_t    p25lduEndPtr;
-uint16_t    p25minSyncPtr;
-uint16_t    p25maxSyncPtr;
-uint16_t    p25hdrSyncPtr;
-uint16_t    p25lduSyncPtr;
-q31_t       p25maxCorr;
 uint16_t    p25lostCount;
-uint8_t     p25countdown;
-q15_t       p25center[16U];
-q15_t       p25centerVal;
-q15_t       p25threshold[16U];
-q15_t       p25thresholdVal;
-uint8_t     p25averagePtr;
 uint8_t     p25poBuffer[250U];
 uint8_t     p25txDelay;
 uint16_t    p25poLen;
@@ -193,22 +171,13 @@ uint8_t*    m_buffer = p25outBuffer + 1U;
 uint16_t    p25bufferPtr;
 uint16_t    p25endPtr;
 
-arm_biquad_casd_df1_inst_q31 dcFilter;
-q31_t                        dcState[4];
-
 arm_fir_interpolate_instance_q15 modFilter;
 arm_fir_instance_q15             lpFilter;
 q15_t                            modState[16U];    // blockSize + phaseLength - 1, 4 + 9 - 1 plus some spare
 q15_t                            lpState[60U];     // NoTaps + BlockSize - 1, 32 + 20 - 1 plus some spare
 
-arm_fir_instance_q15 p25boxcar5Filter;
-q15_t                p25boxcar5State[30U];        // NoTaps + BlockSize - 1,  6 + 20 - 1 plus some spare
 
 
-void processNone(q15_t sample);
-void processHdr(q15_t sample);
-void processLdu(q15_t sample);
-bool correlateSync();
 void decodeFrame(uint8_t* buffer, uint8_t length, bool isNet);
 void processTx(const uint8_t* data, uint8_t length, const char* type, bool isTx);
 void* startTCPServer(void* arg);
@@ -268,21 +237,7 @@ bool isActiveMode()
 void reset()
 {
     p25state        = P25RXS_NONE;
-    p25dataPtr      = 0U;
-    p25bitPtr       = 0U;
-    p25maxCorr      = 0;
-    p25averagePtr   = NOAVEPTR;
-    p25hdrStartPtr  = NOENDPTR;
-    p25lduStartPtr  = NOENDPTR;
-    p25lduEndPtr    = NOENDPTR;
-    p25hdrSyncPtr   = NOENDPTR;
-    p25lduSyncPtr   = NOENDPTR;
-    p25minSyncPtr   = NOENDPTR;
-    p25maxSyncPtr   = NOENDPTR;
-    p25centerVal    = 0;
-    p25thresholdVal = 0;
     p25lostCount    = 0U;
-    p25countdown    = 0U;
     p25duid         = 0U;
     p25mfId         = 0U;
     p25algId        = 0x80U;
@@ -566,6 +521,11 @@ void decodeP25(uint8_t* data, bool isNet)
     p25RelayData = false;
 
     uint8_t duid = getDUID();
+
+    /* a FRAME modem found the sync of this frame, so it is a frame: a NID with a few more errors is still read */
+    if (!valid && !isNet && packetType == PACKET_TYPE_FRAME && memcmp(data + 4, TYPE_LDU, 4) == 0)
+        valid = p25NearestNid(data + 8, &duid);
+
     fprintf(stderr, "Val: %d  DUID: %d  TX: %d  NAC: %X  ST: %d\n", valid, duid, txOn, getNAC(), rf_state);
 
     if (rf_state == RS_RF_LISTENING && !valid)
@@ -596,6 +556,38 @@ void decodeP25(uint8_t* data, bool isNet)
     char cType[4] = "RF";
     if (isNet)
         strcpy(cType, "NET");
+
+    /* The frame is rebuilt in place, so it must be as long as its data unit.  A short frame whose NID says, or is
+     * guessed to say, that it is a voice frame would be written past its end. */
+    {
+        size_t have = (size_t)((data[1] << 8) | data[2]);
+        size_t need;
+
+        switch (duid)
+        {
+            case P25_DUID_HEADER:
+                need = P25_HDR_FRAME_LENGTH_BYTES;
+                break;
+            case P25_DUID_LDU1:
+            case P25_DUID_LDU2:
+                need = P25_LDU_FRAME_LENGTH_BYTES;
+                break;
+            case P25_DUID_TERM_LC:
+                need = P25_TERMLC_FRAME_LENGTH_BYTES;
+                break;
+            case P25_DUID_TERM:
+                need = P25_TERM_FRAME_LENGTH_BYTES;
+                break;
+            default:
+                need = P25_TSDU_FRAME_LENGTH_BYTES;
+                break;
+        }
+        if (have < need + 8U)
+        {
+            fprintf(stderr, "P25: frame of %u bytes is too short for DUID %d, dropped\n", (unsigned)have, duid);
+            return;
+        }
+    }
 
     /* RF voice: count the FEC errors and regenerate the frames before the
      * gateway copy and the relay below are made. */
@@ -633,7 +625,7 @@ void decodeP25(uint8_t* data, bool isNet)
     }
     else if (duid == P25_DUID_LDU1)
     {
-        if (rf_state == RS_RF_LISTENING)
+        if (rf_state == RS_RF_LISTENING || !rx_started)     /* until the ids are known, every LDU1 is tried */
         {
             if (p25ReflConnected && !isNet)
             {
@@ -683,8 +675,9 @@ void decodeP25(uint8_t* data, bool isNet)
 
             p25lastDUID = duid;
         }
-        else if (rf_state == RS_RF_AUDIO)
+        else
         {
+            p25lastDUID = duid;
             if (p25ReflConnected && !isNet)
             {
                 pthread_mutex_lock(&gwTxBufMutex);
@@ -751,601 +744,87 @@ void decodeP25(uint8_t* data, bool isNet)
     }
 }
 
+static P25Rx p25Rx;                      /* receiver of the SAMPLE modems */
+
 /*
- * samples()
+ * p25RxFrame()
  *
- * Receive entry point for SAMPLE mode.  Each sample is added to the sample
- * buffer and the bit buffer, and the state machine (idle, header or LDU) is
- * run for it.
+ * Gets the frames of the sample receiver and passes them on as the modem host packets of a FRAME modem.
  *
  * Parameters:
- *   samples - Demodulated samples.
- *   length  - Number of samples.
+ *   duid   - Data unit id of the frame.
+ *   frame  - The frame, or NULL when the signal went away without a terminator: a rebuilt terminator then closes
+ *            the call, so it is not left open.
+ *   length - Its length in bytes.
  *
  * Returns: nothing.
  */
-void samples(const q15_t* samples, uint8_t length)
+static void p25RxFrame(uint8_t duid, uint8_t* frame, uint8_t length)
 {
-    for (uint8_t i = 0U; i < length; i++)
-    {
-        q15_t sample = samples[i];
+    uint8_t buf[8U + P25_LDU_FRAME_LENGTH_BYTES];
 
-        p25bitBuffer[p25bitPtr] <<= 1;
-        if (sample < 0)
-            p25bitBuffer[p25bitPtr] |= 0x01U;
-
-        p25buffer[p25dataPtr] = sample;
-
-        switch (p25state)
-        {
-            case P25RXS_HDR:
-                processHdr(sample);
-                break;
-            case P25RXS_LDU:
-                processLdu(sample);
-                break;
-            default:
-                processNone(sample);
-                break;
-        }
-
-        p25dataPtr++;
-        if (p25dataPtr >= P25_LDU_FRAME_LENGTH_SAMPLES)
-        {
-            p25dataPtr = 0U;
-            p25duid    = 0U;
-        }
-
-        p25bitPtr++;
-        if (p25bitPtr >= P25_RADIO_SYMBOL_LENGTH)
-            p25bitPtr = 0U;
-    }
-}
-
-/*
- * processNone()
- *
- * Idle receive state.  Looks for the P25 frame sync, and when it has been
- * found keeps looking for a short time to pick the best match before
- * starting the header or LDU.
- *
- * Parameters:
- *   sample - The newest received sample.
- *
- * Returns: nothing.
- */
-void processNone(q15_t sample)
-{
-    bool ret = correlateSync();
-    if (ret)
-    {
-        // On the first sync, start the countdown to the state change
-        if (p25countdown == 0U)
-        {
-            p25averagePtr = NOAVEPTR;
-            p25countdown  = CORRELATION_COUNTDOWN;
-        }
-    }
-
-    if (p25countdown > 0U) p25countdown--;
-
-    if (p25countdown == 1U)
-    {
-        // These are the sync positions for the following LDU after a HDR
-        p25minSyncPtr = p25hdrSyncPtr + P25_HDR_FRAME_LENGTH_SAMPLES - 1U;
-        if (p25minSyncPtr >= P25_LDU_FRAME_LENGTH_SAMPLES)
-            p25minSyncPtr -= P25_LDU_FRAME_LENGTH_SAMPLES;
-
-        p25maxSyncPtr = p25hdrSyncPtr + P25_HDR_FRAME_LENGTH_SAMPLES + 1U;
-        if (p25maxSyncPtr >= P25_LDU_FRAME_LENGTH_SAMPLES)
-            p25maxSyncPtr -= P25_LDU_FRAME_LENGTH_SAMPLES;
-
-        p25state     = P25RXS_HDR;
-        p25countdown = 0U;
-    }
-}
-
-/*
- * samplesToBits()
- *
- * Converts samples to dibits for the receive frame, using the centre and
- * threshold levels to pick the symbol (two bits for each sample).
- *
- * Parameters:
- *   start     - Position of the first sample in the sample buffer.
- *   count     - Number of symbols to convert.
- *   buffer    - Receives the bits.
- *   offset    - Bit position in buffer where the first bit is written.
- *   center    - Centre level of the signal.
- *   threshold - Level that separates the inner and outer symbols.
- *
- * Returns: nothing.
- */
-void samplesToBits(uint16_t start, uint16_t count, uint8_t* buffer, uint16_t offset, q15_t center, q15_t threshold)
-{
-    for (uint16_t i = 0U; i < count; i++)
-    {
-        q15_t sample = p25buffer[start] - center;
-
-        if (sample < -threshold)
-        {
-            WRITE_BIT(buffer, offset, false);
-            offset++;
-            WRITE_BIT(buffer, offset, true);
-            offset++;
-        }
-        else if (sample < 0)
-        {
-            WRITE_BIT(buffer, offset, false);
-            offset++;
-            WRITE_BIT(buffer, offset, false);
-            offset++;
-        }
-        else if (sample < threshold)
-        {
-            WRITE_BIT(buffer, offset, true);
-            offset++;
-            WRITE_BIT(buffer, offset, false);
-            offset++;
-        }
-        else
-        {
-            WRITE_BIT(buffer, offset, true);
-            offset++;
-            WRITE_BIT(buffer, offset, true);
-            offset++;
-        }
-
-        start += P25_RADIO_SYMBOL_LENGTH;
-        if (start >= P25_LDU_FRAME_LENGTH_SAMPLES)
-            start -= P25_LDU_FRAME_LENGTH_SAMPLES;
-    }
-}
-
-/*
- * correlateSync()
- *
- * Correlates the received symbols against the P25 sync pattern.  A match
- * better than the stored one is remembered, together with the signal levels
- * at that sync, so that the position of the frame can be found.
- *
- * Parameters: none.
- *
- * Returns: true if a sync was found, false if not.
- */
-bool correlateSync()
-{
-    if (countBits32((p25bitBuffer[p25bitPtr] & P25_SYNC_SYMBOLS_MASK) ^ P25_SYNC_SYMBOLS) <= MAX_SYNC_SYMBOLS_ERRS)
-    {
-        uint16_t ptr = p25dataPtr + P25_LDU_FRAME_LENGTH_SAMPLES - P25_SYNC_LENGTH_SAMPLES + P25_RADIO_SYMBOL_LENGTH;
-        if (ptr >= P25_LDU_FRAME_LENGTH_SAMPLES)
-            ptr -= P25_LDU_FRAME_LENGTH_SAMPLES;
-
-        q31_t corr = 0;
-        q15_t min  = 16000;
-        q15_t max  = -16000;
-
-        for (uint8_t i = 0U; i < P25_SYNC_LENGTH_SYMBOLS; i++)
-        {
-            q15_t val = p25buffer[ptr];
-
-            if (val > max) max = val;
-            if (val < min) min = val;
-
-            switch (P25_SYNC_SYMBOLS_VALUES[i])
-            {
-                case +3:
-                    corr -= (val + val + val);
-                    break;
-                case +1:
-                    corr -= val;
-                    break;
-                case -1:
-                    corr += val;
-                    break;
-                default:  // -3
-                    corr += (val + val + val);
-                    break;
-            }
-
-            ptr += P25_RADIO_SYMBOL_LENGTH;
-            if (ptr >= P25_LDU_FRAME_LENGTH_SAMPLES)
-                ptr -= P25_LDU_FRAME_LENGTH_SAMPLES;
-        }
-
-        if (corr > p25maxCorr)
-        {
-            if (p25averagePtr == NOAVEPTR)
-            {
-                p25centerVal = (max + min) >> 1;
-
-                q31_t v1        = (max - p25centerVal) * SCALING_FACTOR;
-                p25thresholdVal = (q15_t)(v1 >> 15);
-            }
-
-            uint16_t startPtr = p25dataPtr + P25_LDU_FRAME_LENGTH_SAMPLES - P25_SYNC_LENGTH_SAMPLES + P25_RADIO_SYMBOL_LENGTH;
-            if (startPtr >= P25_LDU_FRAME_LENGTH_SAMPLES)
-                startPtr -= P25_LDU_FRAME_LENGTH_SAMPLES;
-
-            uint8_t sync[P25_SYNC_BYTES_LENGTH];
-            samplesToBits(startPtr, P25_SYNC_LENGTH_SYMBOLS, sync, 0U, p25centerVal, p25thresholdVal);
-
-            uint8_t maxErrs;
-            if (p25state == P25RXS_NONE)
-                maxErrs = MAX_SYNC_BIT_START_ERRS;
-            else
-                maxErrs = MAX_SYNC_BIT_RUN_ERRS;
-
-            uint8_t errs = 0U;
-            for (uint8_t i = 0U; i < P25_SYNC_BYTES_LENGTH; i++)
-                errs += countBits8(sync[i] ^ P25_SYNC_BYTES[i]);
-
-            if (errs <= maxErrs)
-            {
-                p25maxCorr   = corr;
-                p25lostCount = MAX_SYNC_FRAMES;
-
-                p25lduSyncPtr = p25dataPtr;
-
-                // These are the positions of the start and end of an LDU
-                p25lduStartPtr = startPtr;
-
-                p25lduEndPtr = p25dataPtr + P25_LDU_FRAME_LENGTH_SAMPLES - P25_SYNC_LENGTH_SAMPLES - 1U;
-                if (p25lduEndPtr >= P25_LDU_FRAME_LENGTH_SAMPLES)
-                    p25lduEndPtr -= P25_LDU_FRAME_LENGTH_SAMPLES;
-
-                if (p25state == P25RXS_NONE)
-                {
-                    p25hdrSyncPtr = p25dataPtr;
-
-                    // This is the position of the start of a HDR
-                    p25hdrStartPtr = startPtr;
-
-                    // These are the range of positions for a sync for an LDU
-                    // following a HDR
-                    p25minSyncPtr =
-                        p25dataPtr + P25_HDR_FRAME_LENGTH_SAMPLES - 1U;
-                    if (p25minSyncPtr >= P25_LDU_FRAME_LENGTH_SAMPLES)
-                        p25minSyncPtr -= P25_LDU_FRAME_LENGTH_SAMPLES;
-
-                    p25maxSyncPtr =
-                        p25dataPtr + P25_HDR_FRAME_LENGTH_SAMPLES + 1U;
-                    if (p25maxSyncPtr >= P25_LDU_FRAME_LENGTH_SAMPLES)
-                        p25maxSyncPtr -= P25_LDU_FRAME_LENGTH_SAMPLES;
-                }
-
-                return true;
-            }
-        }
-    }
-
-    return false;
-}
-
-/*
- * calculateLevels()
- *
- * Works out the centre and threshold levels of the signal from the maximum
- * and minimum positive and negative samples of a range, averaged with the
- * earlier values.
- *
- * Parameters:
- *   start - Position of the first sample in the sample buffer.
- *   count - Number of symbols to look at.
- *
- * Returns: nothing.
- */
-void calculateLevels(uint16_t start, uint16_t count)
-{
-    q15_t maxPos = -16000;
-    q15_t minPos = 16000;
-    q15_t maxNeg = 16000;
-    q15_t minNeg = -16000;
-
-    for (uint16_t i = 0U; i < count; i++)
-    {
-        q15_t sample = p25buffer[start];
-
-        if (sample > 0)
-        {
-            if (sample > maxPos) maxPos = sample;
-            if (sample < minPos) minPos = sample;
-        }
-        else
-        {
-            if (sample < maxNeg) maxNeg = sample;
-            if (sample > minNeg) minNeg = sample;
-        }
-
-        start += P25_RADIO_SYMBOL_LENGTH;
-        if (start >= P25_LDU_FRAME_LENGTH_SAMPLES)
-            start -= P25_LDU_FRAME_LENGTH_SAMPLES;
-    }
-
-    q15_t posThresh = (maxPos + minPos) >> 1;
-    q15_t negThresh = (maxNeg + minNeg) >> 1;
-
-    q15_t center = (posThresh + negThresh) >> 1;
-
-    q15_t threshold = posThresh - center;
-
-    if (p25averagePtr == NOAVEPTR)
-    {
-        for (uint8_t i = 0U; i < 16U; i++)
-        {
-            p25center[i]    = center;
-            p25threshold[i] = threshold;
-        }
-
-        p25averagePtr = 0U;
-    }
+    memset(buf, 0x00, sizeof(buf));
+    if (frame != NULL)
+        memcpy(buf + 8, frame, length);
     else
     {
-        p25center[p25averagePtr]    = center;
-        p25threshold[p25averagePtr] = threshold;
-
-        p25averagePtr++;
-        if (p25averagePtr >= 16U) p25averagePtr = 0U;
+        length = P25_TERM_FRAME_LENGTH_BYTES;
+        addSync(buf + 8);
+        encodeNID(buf + 8, P25_DUID_TERM);
+        addBusyBits(buf + 8, P25_TERM_FRAME_LENGTH_BITS, false, true);
+        fprintf(stderr, "P25: signal lost, ending call without a terminator\n");
     }
 
-    p25centerVal    = 0;
-    p25thresholdVal = 0;
-
-    for (uint8_t i = 0U; i < 16U; i++)
-    {
-        p25centerVal    += p25center[i];
-        p25thresholdVal += p25threshold[i];
-    }
-
-    p25centerVal    >>= 4;
-    p25thresholdVal >>= 4;
+    buf[0] = 0x61;
+    buf[1] = 0x00;
+    buf[2] = (uint8_t)(length + 8U);
+    buf[3] = 0x04;
+    if (duid == P25_DUID_TDU || duid == P25_DUID_TDULC)
+        memcpy(buf + 4, "P25E", 4);
+    else if (duid == P25_DUID_LDU1 || duid == P25_DUID_LDU2)
+        memcpy(buf + 4, "P25L", 4);
+    else
+        memcpy(buf + 4, "P25H", 4);
+    decodeFrame(buf, (uint8_t)(length + 8U), false);
 }
 
 /*
- * processHdr()
+ * debugLevels()
  *
- * Header receive state.  When the end of the frame is reached it works out
- * the signal levels, converts the samples to bits and passes the frame to
- * the NID and frame decoder for the unit that was found (header, PDU, TSDU
- * or terminator); LDU frames move the receiver to the LDU state.  A sync
- * that arrives in the expected window is correlated.
+ * With debug on, reports once a second what arrives from the modem: the peak of the samples, how many frame syncs
+ * were found, how far the syncs were from their place (a steady number: the modem's clock is off; now and then a large
+ * one: samples were lost), and how far the symbols are from their levels (above some 40% bits go wrong).
  *
  * Parameters:
- *   sample - The newest received sample.
+ *   sample - A sample from the modem.
  *
  * Returns: nothing.
  */
-void processHdr(q15_t sample)
+static void debugLevels(q15_t sample)
 {
-    uint8_t hdrFrame[108] = {};
+    static unsigned count = 0U;
+    static int      peak  = 0;
 
-    if (p25minSyncPtr < p25maxSyncPtr)
-    {
-        if (p25dataPtr >= p25minSyncPtr && p25dataPtr <= p25maxSyncPtr)
-            correlateSync();
-    }
-    else
-    {
-        if (p25dataPtr >= p25minSyncPtr || p25dataPtr <= p25maxSyncPtr)
-            correlateSync();
-    }
+    if (abs((int)sample) > peak)
+        peak = abs((int)sample);
+    if (++count < 24000U)
+        return;
 
-    if (p25dataPtr == p25maxSyncPtr)
-    {
-        uint16_t nidStartPtr = p25hdrStartPtr + P25_SYNC_LENGTH_SAMPLES;
-        if (nidStartPtr >= P25_LDU_FRAME_LENGTH_SAMPLES)
-            nidStartPtr -= P25_LDU_FRAME_LENGTH_SAMPLES;
+    fprintf(stderr, "P25 RX: peak %d from the modem, %u frame sync(s)", peak, p25Rx.syncs);
+    if (p25Rx.frames > 0U)
+        fprintf(stderr, ", sync moved %+.1f samples a frame (most %+d)", (float)p25Rx.moved / (float)p25Rx.frames, p25Rx.movedMost);
+    if (p25Rx.noiseFrames > 0U)
+        fprintf(stderr, ", symbol scatter %.0f%%", 100.0f * p25Rx.noise / (float)p25Rx.noiseFrames);
+    fprintf(stderr, "\n");
 
-        uint8_t nid[2U];
-        samplesToBits(nidStartPtr, (2U * 4U), nid, 0U, p25centerVal, p25thresholdVal);
-
-        p25duid = nid[1U] & 0x0F;
-        fprintf(stderr, "P25_DUID: %d\n", p25duid);
-        switch (p25duid)
-        {
-            case P25_DUID_HDU:
-            {
-                calculateLevels(p25hdrStartPtr, P25_HDR_FRAME_LENGTH_SYMBOLS);
-
-                uint8_t frame[P25_HDR_FRAME_LENGTH_BYTES];
-                samplesToBits(p25hdrStartPtr, P25_HDR_FRAME_LENGTH_SYMBOLS, frame, 0U, p25centerVal, p25thresholdVal);
-
-                hdrFrame[0] = 0x61;
-                hdrFrame[1] = 0x00;
-                hdrFrame[2] = 0x6B;
-                hdrFrame[3] = 0x04;
-                memcpy(hdrFrame + 4, "P25H", 4);
-                memcpy(hdrFrame + 8, frame, P25_HDR_FRAME_LENGTH_BYTES);
-                decodeFrame(hdrFrame, P25_HDR_FRAME_LENGTH_BYTES + 8U, false);
-            }
-            break;
-
-            case P25_DUID_PDU:
-            {
-                calculateLevels(p25hdrSyncPtr, P25_PDU_HDR_FRAME_LENGTH_SYMBOLS);
-
-                uint8_t frame[P25_PDU_HDR_FRAME_LENGTH_BYTES];
-                samplesToBits(p25hdrSyncPtr, P25_PDU_HDR_FRAME_LENGTH_SYMBOLS, frame, 0U, p25centerVal, p25thresholdVal);
-
-                hdrFrame[0] = 0x61;
-                hdrFrame[1] = 0x00;
-                hdrFrame[2] = 0x35;
-                hdrFrame[3] = 0x04;
-                memcpy(hdrFrame + 4, "P25H", 4);
-                memcpy(hdrFrame + 8, frame, P25_PDU_HDR_FRAME_LENGTH_BYTES);
-                decodeFrame(hdrFrame, P25_PDU_HDR_FRAME_LENGTH_BYTES + 8U, false);
-            }
-            break;
-
-            case P25_DUID_TSDU:
-            {
-                calculateLevels(p25hdrStartPtr, P25_TSDU_FRAME_LENGTH_SYMBOLS);
-
-                uint8_t frame[P25_TSDU_FRAME_LENGTH_BYTES];
-                samplesToBits(p25hdrStartPtr, P25_TSDU_FRAME_LENGTH_SYMBOLS, frame, 0U, p25centerVal, p25thresholdVal);
-
-                hdrFrame[0] = 0x61;
-                hdrFrame[1] = 0x00;
-                hdrFrame[2] = 0x35;
-                hdrFrame[3] = 0x04;
-                memcpy(hdrFrame + 4, "P25H", 4);
-                memcpy(hdrFrame + 8, frame, P25_TSDU_FRAME_LENGTH_BYTES);
-                decodeFrame(hdrFrame, P25_TSDU_FRAME_LENGTH_BYTES + 8U, false);
-            }
-            break;
-
-            case P25_DUID_TDU:
-            {
-                calculateLevels(p25hdrStartPtr, P25_TERM_FRAME_LENGTH_SYMBOLS);
-
-                uint8_t frame[P25_TERM_FRAME_LENGTH_BYTES];
-                samplesToBits(p25hdrStartPtr, P25_TERM_FRAME_LENGTH_SYMBOLS, frame, 0U, p25centerVal, p25thresholdVal);
-
-                hdrFrame[0] = 0x61;
-                hdrFrame[1] = 0x00;
-                hdrFrame[2] = 0x1A;
-                hdrFrame[3] = 0x04;
-                memcpy(hdrFrame + 4, "P25E" , 4);
-                memcpy(hdrFrame + 8, frame, P25_TERM_FRAME_LENGTH_BYTES);
-                decodeFrame(hdrFrame, P25_TERM_FRAME_LENGTH_BYTES + 8U, false);
-            }
-            break;
-
-            case P25_DUID_TDULC:
-            {
-                calculateLevels(p25hdrStartPtr, P25_TERMLC_FRAME_LENGTH_SYMBOLS);
-
-                uint8_t frame[P25_TERMLC_FRAME_LENGTH_BYTES];
-                samplesToBits(p25hdrStartPtr, P25_TERMLC_FRAME_LENGTH_SYMBOLS, frame, 0U, p25centerVal, p25thresholdVal);
-
-                hdrFrame[0] = 0x61;
-                hdrFrame[1] = 0x00;
-                hdrFrame[2] = 0x3E;
-                hdrFrame[3] = 0x04;
-                memcpy(hdrFrame + 4, "P25E", 4);
-                memcpy(hdrFrame + 8, frame, P25_TERMLC_FRAME_LENGTH_BYTES);
-                decodeFrame(hdrFrame, P25_TERMLC_FRAME_LENGTH_BYTES + 8U, false);
-            }
-            break;
-
-            default:
-                break;
-        }
-
-        if (p25duid == P25_DUID_TDU || p25duid == P25_DUID_TDULC)
-        {
-            /* A terminator ends the transmission: back to idle, not on to
-             * following LDUs that will never come (they were decoded from
-             * noise and sent to the host after the EOT) */
-            p25state      = P25RXS_NONE;
-            p25lduEndPtr  = NOENDPTR;
-            p25averagePtr = NOAVEPTR;
-            p25countdown  = 0U;
-            p25maxCorr    = 0;
-            p25duid       = 0U;
-            return;
-        }
-
-        p25minSyncPtr = p25lduSyncPtr + P25_LDU_FRAME_LENGTH_SAMPLES - 1U;
-        if (p25minSyncPtr >= P25_LDU_FRAME_LENGTH_SAMPLES)
-            p25minSyncPtr -= P25_LDU_FRAME_LENGTH_SAMPLES;
-
-        p25maxSyncPtr = p25lduSyncPtr + 1U;
-        if (p25maxSyncPtr >= P25_LDU_FRAME_LENGTH_SAMPLES)
-            p25maxSyncPtr -= P25_LDU_FRAME_LENGTH_SAMPLES;
-
-        p25state   = P25RXS_LDU;
-        p25maxCorr = 0;
-    }
-}
-
-/*
- * processLdu()
- *
- * LDU receive state.  Follows the data sync of a voice call: at the end of
- * each LDU it works out the signal levels (only from a good sync), converts
- * the samples to bits and passes the frame on.  If no sync has been seen for
- * too long the call is signalled as lost and the receiver goes back to idle.
- *
- * Parameters:
- *   sample - The newest received sample.
- *
- * Returns: nothing.
- */
-void processLdu(q15_t sample)
-{
-    if (p25minSyncPtr < p25maxSyncPtr)
-    {
-        if (p25dataPtr >= p25minSyncPtr && p25dataPtr <= p25maxSyncPtr)
-            correlateSync();
-    }
-    else
-    {
-        if (p25dataPtr >= p25minSyncPtr || p25dataPtr <= p25maxSyncPtr)
-            correlateSync();
-    }
-
-    if (p25dataPtr == p25lduEndPtr)
-    {
-        // Only update the center and threshold if they are from a good sync
-        if (p25lostCount == MAX_SYNC_FRAMES)
-        {
-            p25minSyncPtr = p25lduSyncPtr + P25_LDU_FRAME_LENGTH_SAMPLES - 1U;
-            if (p25minSyncPtr >= P25_LDU_FRAME_LENGTH_SAMPLES)
-                p25minSyncPtr -= P25_LDU_FRAME_LENGTH_SAMPLES;
-
-            p25maxSyncPtr = p25lduSyncPtr + 1U;
-            if (p25maxSyncPtr >= P25_LDU_FRAME_LENGTH_SAMPLES)
-                p25maxSyncPtr -= P25_LDU_FRAME_LENGTH_SAMPLES;
-        }
-
-        calculateLevels(p25lduStartPtr, P25_LDU_FRAME_LENGTH_SYMBOLS);
-
-        uint8_t frame[P25_LDU_FRAME_LENGTH_BYTES];
-        uint8_t lduFrame[P25_LDU_FRAME_LENGTH_BYTES + 8U];
-        samplesToBits(p25lduStartPtr, P25_LDU_FRAME_LENGTH_SYMBOLS, frame, 0U, p25centerVal, p25thresholdVal);
-
-        // We've not seen a data sync for too long, signal RXLOST and change to RX_NONE
-        p25lostCount--;
-        if (p25lostCount == 0U)
-        {
-            p25state      = P25RXS_NONE;
-            p25lduEndPtr  = NOENDPTR;
-            p25averagePtr = NOAVEPTR;
-            p25countdown  = 0U;
-            p25maxCorr    = 0;
-            p25duid       = 0U;
-
-            /* The terminator was not seen (damaged sync or NID, so it was
-             * taken for another LDU).  Close the call with a rebuilt RF
-             * terminator, as bit mode does, so it is not left open. */
-            uint8_t eot[8U + P25_TERM_FRAME_LENGTH_BYTES];
-
-            memset(eot, 0x00, sizeof(eot));
-            eot[0] = 0x61;
-            eot[1] = 0x00;
-            eot[2] = (uint8_t)sizeof(eot);
-            eot[3] = 0x04;
-            memcpy(eot + 4, "P25E", 4);
-            addSync(eot + 8);
-            encodeNID(eot + 8, P25_DUID_TERM);
-            addBusyBits(eot + 8, P25_TERM_FRAME_LENGTH_BITS, false, true);
-
-            fprintf(stderr, "P25: sync lost, ending call without a terminator\n");
-            decodeFrame(eot, (uint8_t)sizeof(eot), false);
-        }
-        else
-        {
-            lduFrame[0] = 0x61;
-            lduFrame[1] = 0x00;
-            lduFrame[2] = 0xE0;
-            lduFrame[3] = 0x04;
-            memcpy(lduFrame + 4, "P25L" , 4);
-            memcpy(lduFrame + 8, frame, P25_LDU_FRAME_LENGTH_BYTES);
-            decodeFrame(lduFrame, P25_LDU_FRAME_LENGTH_BYTES + 8U, false);
-            p25maxCorr = 0;
-        }
-    }
+    count             = 0U;
+    peak              = 0;
+    p25Rx.syncs       = 0U;
+    p25Rx.frames      = 0U;
+    p25Rx.moved       = 0;
+    p25Rx.movedMost   = 0;
+    p25Rx.noise       = 0.0f;
+    p25Rx.noiseFrames = 0U;
 }
 
 /*
@@ -2050,6 +1529,7 @@ void decodeFrame(uint8_t* buffer, uint8_t length, bool isNet)
     {
         pthread_mutex_lock(&stateMutex);
         bool wasOn = txOn && (rf_state == RS_RF_AUDIO);
+        bool keyed = false;                     /* only a header came: the modem is keyed, but there was no call */
         if (wasOn)
         {
             rf_state   = RS_RF_LISTENING;
@@ -2058,6 +1538,16 @@ void decodeFrame(uint8_t* buffer, uint8_t length, bool isNet)
             started    = false;
             p25RebuildLcValid   = false;
             p25RebuildLdu2Valid = false;
+        }
+        else
+        {
+            /* a call whose ids were never read did not start, but it was followed: without this the host stayed in
+             * that call and ignored every later one */
+            keyed      = txOn;
+            rf_state   = RS_RF_LISTENING;
+            txOn       = false;
+            rx_started = false;
+            started    = false;
         }
         pthread_mutex_unlock(&stateMutex);
 
@@ -2079,6 +1569,8 @@ void decodeFrame(uint8_t* buffer, uint8_t length, bool isNet)
             duration = difftime(time(NULL), start_time);
             p25SaveCallEnd(isNet);
         }
+        else if (keyed && (modem_duplex || isNet) && packetType != PACKET_TYPE_FRAME && length > 8)
+            processTx(buffer + 8, length - 8, "P25E", true);
     }
 }
 
@@ -2519,7 +2011,7 @@ void* startClient(void *arg)
         uint8_t type[typeLen];
         memcpy(type, buffer + 4, typeLen);
 
-        if (debugM)
+        if (debugM && memcmp(type, TYPE_SAMPLE, typeLen) != 0)      /* the samples would bury everything else */
             hexDump((char*)"P25 data", (uint8_t*)buffer, respLen);
 
         if (memcmp(type, TYPE_COMMAND, typeLen) == 0)
@@ -2531,42 +2023,15 @@ void* startClient(void *arg)
         }
         else if (memcmp(type, TYPE_SAMPLE, typeLen) == 0 && packetType == PACKET_TYPE_SAMP)
         {
-            q15_t smp[2];
-            q15_t in[2];
-            for (uint16_t i = 8; i < respLen; i = i + 4)
+            /* the receiver measures the level itself, so rxLevel is not needed here */
+            for (uint16_t i = 8U; i + 1U < respLen; i += 2U)
             {
-                memcpy(in, buffer + i, 4);
-                q31_t res1 = in[0] * (rxLevel * 128);
-                in[0] = __SSAT((res1 >> 15), 16);
-                res1 = in[1] * (rxLevel * 128);
-                in[1] = __SSAT((res1 >> 15), 16);
+                q15_t sample;
 
-                if (USE_DC_FILTER)
-                {
-                    q31_t q31Samples[2];
-                    arm_q15_to_q31(in, q31Samples, 2);
-
-                    q31_t dcValues[2];
-                    arm_biquad_cascade_df1_q31(&dcFilter, q31Samples, dcValues, 2);
-
-                    q31_t dcLevel = 0;
-                    for (uint8_t i = 0U; i < 2; i++)
-                        dcLevel += dcValues[i];
-
-                    dcLevel /= 2;
-
-                    q15_t offset = (q15_t)(__SSAT((dcLevel >> 16), 16));
-
-                    q15_t dcSamples[2];
-                    for (uint8_t i = 0U; i < 2; i++)
-                        dcSamples[i] = in[i] - offset;
-
-                    arm_fir_fast_q15(&p25boxcar5Filter, dcSamples, smp, 2);
-                }
-                else
-                    arm_fir_fast_q15(&p25boxcar5Filter, in, smp, 2);
-
-                samples(smp, 2);
+                memcpy(&sample, buffer + i, 2);
+                if (debugM)
+                    debugLevels(sample);
+                p25RxSample(&p25Rx, sample);
             }
         }
         else if (memcmp(type, TYPE_BITS, typeLen) == 0 && packetType == PACKET_TYPE_BIT)
@@ -2793,17 +2258,6 @@ int main(int argc, char** argv)
     if (getTimer("status", 2000) < 0) return 0;
     if (getTimer("dbComm", 2000) < 0) return 0;
 
-    memset(dcState, 0x00U, 4U * sizeof(q31_t));
-    dcFilter.numStages = DC_FILTER_STAGES;
-    dcFilter.pState    = dcState;
-    dcFilter.pCoeffs   = DC_FILTER;
-    dcFilter.postShift = 0;
-
-    memset(p25boxcar5State, 0x00U, 30U * sizeof(q15_t));
-    p25boxcar5Filter.numTaps = BOXCAR5_FILTER_LEN;
-    p25boxcar5Filter.pState  = p25boxcar5State;
-    p25boxcar5Filter.pCoeffs = BOXCAR5_FILTER;
-
     memset(modState, 0x00U, 16U * sizeof(q15_t));
     memset(lpState,  0x00U, 60U * sizeof(q15_t));
 
@@ -2817,6 +2271,7 @@ int main(int argc, char** argv)
     lpFilter.pCoeffs = LOWPASS_FILTER;
 
     reset();
+    p25RxInit(&p25Rx, p25RxFrame);
 
     char tmp[15];
     readHostConfig(modemName, "config", "streamType", tmp);   /* published by the bridge: FRAME, BIT or SAMPLE */
@@ -2837,8 +2292,6 @@ int main(int argc, char** argv)
     };
     addHostConfigDefaults(modemName, "P25", p25Defaults, sizeof(p25Defaults) / sizeof(p25Defaults[0]));
 
-    readHostConfig(modemName, "P25", "rxLevel", tmp);
-    rxLevel = atoi(tmp);
     readHostConfig(modemName, "P25", "txLevel", tmp);
     txLevel = atoi(tmp);
     readHostConfig(modemName, "P25", "rfPower", tmp);
