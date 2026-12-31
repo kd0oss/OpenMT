@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<!--
+/***************************************************************************
+ *   Copyright (C) 2026 by Rick KD0OSS                                     *
+ *                                                                         *
+ *   This program is free software; you can redistribute it and/or modify  *
+ *   it under the terms of the GNU General Public License as published by  *
+ *   the Free Software Foundation; either version 3 of the License, or     *
+ *   (at your option) any later version.                                   *
+ *                                                                         *
+ *   This program is distributed in the hope that it will be useful,       *
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of        *
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the         *
+ *   GNU General Public License for more details.                          *
+ *                                                                         *
+ *   You should have received a copy of the GNU General Public License     *
+ *   along with this program; if not, see <http://www.gnu.org/licenses/>   *
+ *                                                                         *
+ ***************************************************************************/
+
+-->
+<html lang='en'>
+<head>
+<meta charset='utf-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1'>
+<title>OpenMT Setup</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: #000000; color: #ffffff; font-family: Arial, Helvetica, sans-serif; font-size: 17px; line-height: 1.45; }
+main { max-width: 820px; margin: 0 auto; padding: 16px 16px 60px; }
+h1 { font-size: 24px; color: #37AD83; margin: 8px 0 4px; }
+h2 { font-size: 20px; margin: 18px 0 8px; }
+a { color: #7fd3b5; }
+.steps { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 14px 0; padding: 0; }
+.steps li { background: #333333; color: #bbbbbb; padding: 5px 12px; border-radius: 4px; font-size: 15px; }
+.steps li.now { background: #04AA6D; color: #ffffff; font-weight: bold; }
+.steps li.past { color: #7fd3b5; }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.row { display: flex; flex-wrap: wrap; gap: 14px; }
+.row > div { flex: 1 1 220px; }
+label { display: block; margin: 12px 0 4px; font-weight: bold; }
+input[type=text], input[type=password], select { width: 100%; padding: 10px; font-size: 17px; color: #ffffff; background: #1c1c1c; border: 1px solid #777777; border-radius: 4px; }
+input:focus-visible, select:focus-visible, button:focus-visible, .card:focus-within { outline: 3px solid #7fd3b5; outline-offset: 1px; }
+.hint { color: #bbbbbb; font-size: 15px; margin: 4px 0; }
+.card { display: flex; gap: 12px; align-items: flex-start; border: 1px solid #555555; border-radius: 6px; padding: 11px 12px; margin: 8px 0; font-weight: normal; cursor: pointer; }
+.card.on { border-color: #04AA6D; background: #0d2a20; }
+.card.no { opacity: 0.5; cursor: default; }
+.card b { display: block; }
+.card input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; accent-color: #04AA6D; }
+.check { display: flex; gap: 10px; align-items: flex-start; font-weight: normal; margin: 12px 0; }
+.check input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; accent-color: #04AA6D; }
+.mode { display: flex; flex-wrap: wrap; gap: 4px 24px; border-bottom: 1px solid #333333; padding: 4px 0; }
+.mode .check { margin: 7px 0; }
+.mode .check:first-child { flex: 0 0 220px; }
+.mode .hint { flex: 1 1 100%; margin: 0 0 6px; }
+button { font-size: 17px; padding: 11px 22px; border: 0; border-radius: 4px; background: #04AA6D; color: #ffffff; cursor: pointer; }
+button.second { background: #444444; }
+button:disabled { opacity: 0.45; cursor: default; }
+.nav { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 24px; }
+.note { border-left: 4px solid #37AD83; background: #14201c; padding: 9px 12px; margin: 12px 0; }
+.warn { border-left-color: #e6a23c; background: #2a2110; }
+.error { border-left-color: #f56c6c; background: #2d1616; }
+pre { background: #111111; border: 1px solid #444444; border-radius: 4px; padding: 10px; font-size: 14px; max-height: 340px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+ul.plan li { margin: 6px 0; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+<h1>OpenMT Setup</h1>
+<div class='hint'>Set up the station, or change the modem, step by step. <a href='dashboard.html'>Back to the dashboard</a></div>
+<ol class='steps' id='steps' hidden></ol>
+<div id='message' class='note error' role='alert' hidden></div>
+
+<form id='login' hidden>
+<h2>Log in</h2>
+<div class='hint'>Use the login of the dashboard settings. It is admin / admin until you change it.</div>
+<label for='user'>User</label><input id='user' type='text' autocomplete='username' maxlength='10'>
+<label for='pass'>Password</label><input id='pass' type='password' autocomplete='current-password' maxlength='40'>
+<div class='nav'><button type='submit'>Log in</button></div>
+</form>
+
+<section id='s0' hidden>
+<h2>Which modem do you use?</h2>
+<div id='workerNote' class='note warn' hidden></div>
+<div id='present' class='note'></div>
+<button type='button' class='second' id='detect'>Look for the modem</button>
+<div class='hint'>The search stops the OpenMT services for up to a minute and starts them again.</div>
+<div id='found'></div>
+<fieldset id='modems' aria-label='Modem'></fieldset>
+<div id='serial' class='row'>
+<div><label for='port'>Serial port</label><input id='port' type='text' list='ports' autocomplete='off' spellcheck='false'><datalist id='ports'></datalist></div>
+<div><label for='baud'>Speed (baud)</label><select id='baud'></select></div>
+</div>
+<label class='check' id='pinsBox'><input id='resetPins' type='checkbox'><span>Set GPIO20 low and GPIO21 high at boot<br><span class='hint'>Many modem boards have BOOT0 and NRST on these pins and can stay in reset when nothing drives them.</span></span></label>
+<label class='check' id='profileBox'><input id='useProfile' type='checkbox'><span id='profileText'></span></label>
+</section>
+
+<section id='s1' hidden>
+<h2>Frequencies</h2>
+<label for='mode'>Operation</label>
+<select id='mode'><option value='simplex'>Simplex: one frequency, normal for a hotspot</option><option value='duplex'>Duplex: repeater or duplex hotspot</option></select>
+<div class='row'>
+<div><label for='rxFrequency' id='rxLabel'>Receive (MHz)</label><input id='rxFrequency' type='text' inputmode='decimal' autocomplete='off'></div>
+<div id='txBox'><label for='txFrequency'>Transmit (MHz)</label><input id='txFrequency' type='text' inputmode='decimal' autocomplete='off'></div>
+</div>
+<div class='hint'>These are the frequencies of the modem. Your radio transmits on the receive frequency.</div>
+</section>
+
+<section id='s2' hidden>
+<h2>Your station</h2>
+<div class='row'>
+<div><label for='callsign'>Callsign</label><input id='callsign' type='text' maxlength='8' autocapitalize='characters' spellcheck='false'></div>
+<div><label for='title'>Title of the dashboard</label><input id='title' type='text' maxlength='40'></div>
+</div>
+<div class='row'>
+<div><label for='location'>Location</label><input id='location' type='text' maxlength='20'></div>
+<div><label for='description'>Description</label><input id='description' type='text' maxlength='19'></div>
+</div>
+<div class='row'>
+<div><label for='latitude'>Latitude</label><input id='latitude' type='text' inputmode='text'></div>
+<div><label for='longitude'>Longitude</label><input id='longitude' type='text' inputmode='text'></div>
+</div>
+<div class='hint'>In degrees; south and west are negative. Used by the map and by the DMR and YSF networks.</div>
+<div id='newLogin'>
+<h2>Dashboard login</h2>
+<div class='note warn'>The dashboard still has the login admin / admin. Please choose a password now.</div>
+<div class='row'>
+<div><label for='new1'>New password for admin</label><input id='new1' type='password' maxlength='40' autocomplete='new-password'></div>
+<div><label for='new2'>Again</label><input id='new2' type='password' maxlength='40' autocomplete='new-password'></div>
+</div>
+</div>
+</section>
+
+<section id='s3' hidden>
+<h2>Which modes do you want?</h2>
+<div class='hint'>A gateway links the mode to reflectors or a network.</div>
+<div id='modeList'></div>
+<div id='dmr'>
+<h2>DMR</h2>
+<div class='row'>
+<div><label for='dmrId'>DMR ID</label><input id='dmrId' type='text' inputmode='numeric' maxlength='9'></div>
+<div class='dmrnet'><label for='bmAddress'>DMR server</label><input id='bmAddress' type='text' maxlength='80' spellcheck='false'></div>
+<div class='dmrnet'><label for='bmPass'>Hotspot password</label><input id='bmPass' type='password' maxlength='60' autocomplete='off'></div>
+</div>
+<div class='hint dmrnet' id='bmHint'></div>
+</div>
+</section>
+
+<section id='s4' hidden>
+<h2>This is going to happen</h2>
+<ul class='plan' id='plan'></ul>
+<div id='planWarn'></div>
+<label class='check'><input id='rebuild' type='checkbox'><span>Compile the programs again<br><span class='hint'>Only needed after an update of the project.</span></span></label>
+<div class='hint'>The present setup is kept, so you can go back to it afterwards.</div>
+</section>
+
+<section id='s5' hidden>
+<h2 id='runTitle'>Working ...</h2>
+<div id='runNote' class='note'>You can leave this page; the work goes on.</div>
+<pre id='log' tabindex='0' aria-label='Log'></pre>
+<div class='nav' id='runNav' hidden>
+<button type='button' id='reboot' hidden>Restart the Pi</button>
+<button type='button' id='undo' class='second' hidden>Go back to the setup from before</button>
+<button type='button' id='again' class='second'>Start again</button>
+</div>
+</section>
+
+<div class='nav' id='nav' hidden>
+<button type='button' class='second' id='back'>Back</button>
+<button type='button' id='next'>Next</button>
+</div>
+</main>
+
+<script>
+var info = null;          /* the answer of getSetup */
+var step = 0;
+var timer = null;
+var STEPS = ['Modem', 'Frequencies', 'Station', 'Modes', 'Check', 'Do it'];
+var STEP_OF = { modem: 0, port: 0, baud: 0, mode: 1, rxFrequency: 1, txFrequency: 1, callsign: 2, title: 2, location: 2, description: 2,
+                latitude: 2, longitude: 2, modes: 3, dmrId: 3, bmAddress: 3, bmPass: 3 };
+
+function el(id)
+{
+  return document.getElementById(id);
+}
+
+function make(tag, text, cls)
+{
+  var e = document.createElement(tag);
+  if (text !== undefined && text !== null)
+    e.textContent = text;
+  if (cls)
+    e.className = cls;
+  return e;
+}
+
+function show(id, on)
+{
+  el(id).hidden = !on;
+}
+
+/* Shows an error, and puts the cursor in the field it is about */
+function fail(text, field)
+{
+  el('message').textContent = text;
+  show('message', text !== '');
+  if (field && el(field))
+    el(field).focus();
+  else if (text)
+    el('message').scrollIntoView({ block: 'center' });
+}
+
+/* Sends a command to data_query.php.  Returns the answer, or null (the reason is shown, or the login is asked) */
+async function ask(command, form, quiet)
+{
+  var options = {};
+  if (form)
+  {
+    var body = new FormData();
+    Object.keys(form).forEach(function (k) { body.append(k, form[k]); });
+    options = { method: 'POST', body: body, headers: { 'X-OpenMT': '1' } };
+  }
+  try
+  {
+    var resp = await fetch('data_query.php?command=' + command, options);
+    var text = await resp.text();
+    if (text === 'unauthorized')
+    {
+      showLogin(info !== null);
+      return null;
+    }
+    return JSON.parse(text);
+  }
+  catch (err)
+  {
+    if (!quiet)
+      fail('The Pi did not answer: ' + err.message);
+    return null;
+  }
+}
+
+function showLogin(expired)
+{
+  clearTimeout(timer);
+  for (var i = 0; i < STEPS.length; i++)
+    show('s' + i, false);
+  show('nav', false);
+  show('login', true);
+  if (expired)
+    fail('Your session has expired. Please log in again.');
+  el(el('user').value ? 'pass' : 'user').focus();
+}
+
+el('login').addEventListener('submit', async function (e)
+{
+  e.preventDefault();
+  var body = new FormData();
+  body.append('username', el('user').value);
+  body.append('passwd', el('pass').value);
+  try
+  {
+    var text = await (await fetch('data_query.php?command=auth', { method: 'POST', body: body })).text();
+    if (text !== 'authpassed')
+    {
+      fail('Login failed. Check the user name and password.', 'pass');
+      return;
+    }
+  }
+  catch (err)
+  {
+    fail('The Pi did not answer: ' + err.message);
+    return;
+  }
+  el('pass').value = '';
+  show('login', false);
+  fail('');
+  if (info === null)
+    start();
+  else
+    go(step);                /* the answers are still in the page */
+});
+
+/* Reads the present setup and fills the form */
+async function start()
+{
+  var res = await ask('getSetup');
+  if (res === null)
+    return;
+  info = res;
+  var c = info.current;
+  var f = info.facts || {};
+
+  el('modems').textContent = '';
+  Object.keys(info.modems).forEach(function (id)
+  {
+    var m = info.modems[id];
+    var card = make('label', null, 'card');
+    var radio = make('input');
+    radio.type = 'radio';
+    radio.name = 'modem';
+    radio.value = id;
+    radio.checked = id === c.modem;
+    radio.onchange = function () { pickModem(id, 0, ''); };
+    var text = make('span');
+    text.appendChild(make('b', m.label));
+    text.appendChild(make('span', m.help));
+    if (m.note)
+      text.appendChild(make('span', ' ' + m.note, 'hint'));
+    card.appendChild(radio);
+    card.appendChild(text);
+    el('modems').appendChild(card);
+  });
+  el('ports').textContent = '';
+  (f.ports || []).forEach(function (p) { el('ports').appendChild(make('option', null)).value = p; });
+
+  el('port').value = c.port;
+  ['callsign', 'title', 'location', 'description', 'latitude', 'longitude', 'dmrId', 'bmAddress'].forEach(function (k) { el(k).value = c[k]; });
+  if (c.callsign === 'N0CALL')
+    el('callsign').value = '';
+  if (c.title === 'Repeater Dashboard')
+    el('title').value = '';
+  el('mode').value = c.mode;
+  el('rxFrequency').value = mhz(c.rxFrequency);
+  el('txFrequency').value = mhz(c.txFrequency);
+  el('bmHint').textContent = c.hasBmPass ? 'A password is saved. Leave the field empty to keep it.' : 'The hotspot password you set in the self care of your DMR network.';
+  el('resetPins').checked = f.bootText === undefined || c.modem === '' || /^\s*gpio=21=op,dh\s*$/m.test(f.bootText);
+
+  var m = c.modem ? info.modems[c.modem] : null;
+  el('present').textContent = m ? 'Now: ' + m.label + (m.serial ? ' on ' + c.port + ' at ' + c.baud + ' baud' : '') + '.' : 'No modem is set up yet.';
+  show('undo', false);
+  if (f.undo)
+  {
+    var back = make('button', 'Go back to the setup of ' + f.undo, 'second');
+    back.type = 'button';
+    back.onclick = undo;
+    var line = make('div');
+    line.style.marginTop = '8px';
+    line.appendChild(back);
+    el('present').appendChild(line);
+  }
+  el('workerNote').textContent = 'The setup program is not running on the Pi. You can fill in everything, but it cannot be carried out. Start it with:  sudo systemctl enable --now openmt-setup';
+  show('workerNote', !info.alive);
+  el('detect').disabled = !info.alive;
+  show('newLogin', info.plainLogin);
+  drawModes();
+  pickModem(c.modem, c.baud, '');
+
+  el('steps').textContent = '';
+  STEPS.forEach(function (t) { el('steps').appendChild(make('li', t)); });
+  show('steps', true);
+  if (info.last && (info.last.state === 'running' || info.last.state === 'queued'))
+    follow(info.last.id);
+  else
+    go(0);
+}
+
+function mhz(hz)
+{
+  var t = String(Math.floor(hz / 1000000)) + '.' + String(hz % 1000000).padStart(6, '0');
+  return t.replace(/(\.\d{3}\d*?)0+$/, '$1');
+}
+
+function modemId()
+{
+  var r = document.querySelector('input[name=modem]:checked');
+  return r ? r.value : '';
+}
+
+/* Shows what belongs to the chosen modem.  baud: 0 = its usual speed */
+function pickModem(id, baud, port)
+{
+  document.querySelectorAll('input[name=modem]').forEach(function (r)
+  {
+    r.checked = r.value === id;
+    r.parentNode.classList.toggle('on', r.checked);
+  });
+  var m = info.modems[id];
+  show('serial', !!m && m.serial);
+  if (m && m.serial)
+  {
+    el('baud').textContent = '';
+    m.bauds.forEach(function (b) { el('baud').appendChild(make('option', String(b))); });
+    el('baud').value = String(baud || (id === info.current.modem ? info.current.baud : m.baud));
+    if (el('baud').selectedIndex < 0)
+      el('baud').value = String(m.baud);
+    if (port)
+      el('port').value = port;
+  }
+  var kept = m && id !== info.current.modem ? info.current.profiles[id] : null;
+  show('profileBox', !!kept);
+  el('useProfile').checked = !!kept;
+  el('profileText').textContent = kept ? 'This modem was used before. Put back the levels and options it had (' + kept + ').' : '';
+  pins();
+  noModes();
+}
+
+function pins()
+{
+  var m = info.modems[modemId()];
+  show('pinsBox', !!m && m.serial && /^(\/dev\/)?(ttyAMA0|ttyS0|serial0)$/.test(el('port').value.trim()));
+}
+
+function drawModes()
+{
+  el('modeList').textContent = '';
+  Object.keys(info.modes).forEach(function (id)
+  {
+    var m = info.modes[id];
+    var row = make('div', null, 'mode');
+    [['m', m.label, info.current.modes], ['g', 'Gateway', info.current.gateways]].forEach(function (x)
+    {
+      var lab = make('label', null, 'check');
+      var box = make('input');
+      box.type = 'checkbox';
+      box.id = x[0] + '_' + id;
+      box.checked = x[2].indexOf(id) >= 0;
+      box.onchange = noModes;
+      lab.appendChild(box);
+      lab.appendChild(make('span', x[1]));
+      if (x[0] === 'g')
+        box.setAttribute('aria-label', m.label + ' gateway');
+      row.appendChild(lab);
+    });
+    var hint = make('div', m.note, 'hint');
+    hint.id = 'n_' + id;
+    row.appendChild(hint);
+    el('modeList').appendChild(row);
+  });
+}
+
+/* Switches off what the modem cannot do, and a gateway without its mode */
+function noModes()
+{
+  var modem = info.modems[modemId()];
+  Object.keys(info.modes).forEach(function (id)
+  {
+    var no = !!modem && modem.noModes.indexOf(id) >= 0;
+    var box = el('m_' + id), gw = el('g_' + id);
+    box.disabled = no;
+    if (no)
+      box.checked = false;
+    gw.disabled = !box.checked;
+    if (!box.checked)
+      gw.checked = false;
+    el('n_' + id).textContent = no ? 'Not possible with the ' + modem.label + '.' : info.modes[id].note;
+    show('n_' + id, no || (box.checked && info.modes[id].note !== ''));
+  });
+  show('dmr', el('m_DMR').checked);
+  document.querySelectorAll('.dmrnet').forEach(function (e) { e.hidden = !el('g_DMR').checked; });
+}
+
+function duplex()
+{
+  var d = el('mode').value === 'duplex';
+  show('txBox', d);
+  el('rxLabel').textContent = d ? 'Receive (MHz)' : 'Frequency (MHz)';
+}
+
+function answers()
+{
+  var a = { modem: modemId(), modes: [], gateways: [] };
+  ['port', 'baud', 'mode', 'rxFrequency', 'txFrequency', 'callsign', 'title', 'location', 'description', 'latitude', 'longitude', 'dmrId', 'bmAddress', 'bmPass']
+    .forEach(function (k) { a[k] = el(k).value; });
+  ['resetPins', 'useProfile', 'rebuild'].forEach(function (k) { a[k] = el(k).checked; });
+  Object.keys(info.modes).forEach(function (id)
+  {
+    if (el('m_' + id).checked)
+      a.modes.push(id);
+    if (el('g_' + id).checked)
+      a.gateways.push(id);
+  });
+  return a;
+}
+
+/* Goes to a step.  All answers are checked by the Pi; an error only holds up the step it belongs to */
+function go(n)
+{
+  step = n;
+  for (var i = 0; i < STEPS.length; i++)
+  {
+    show('s' + i, i === n);
+    el('steps').children[i].className = i === n ? 'now' : (i < n ? 'past' : '');
+    if (i === n)
+      el('steps').children[i].setAttribute('aria-current', 'step');
+    else
+      el('steps').children[i].removeAttribute('aria-current');
+  }
+  show('nav', n < 5);
+  el('back').hidden = n === 0;
+  el('next').textContent = n === 4 ? 'Do this now' : 'Next';
+  el('next').disabled = n === 4 && !info.alive;
+  duplex();
+  window.scrollTo(0, 0);
+}
+
+async function next()
+{
+  fail('');
+  el('next').disabled = true;
+  try
+  {
+    if (step === 2 && info.plainLogin && el('new1').value + el('new2').value !== '')
+    {
+      if (el('new1').value !== el('new2').value)
+        return fail('The two passwords are not the same.', 'new2');
+      var pw = await ask('changeAuth', { username: 'admin', passwd: el('new1').value });
+      if (pw === null)
+        return;
+      if (pw.error)
+        return fail(pw.error, 'new1');
+      info.plainLogin = false;
+      show('newLogin', false);
+    }
+    if (step === 4)
+    {
+      var run = await ask('startSetup', { kind: 'apply', answers: JSON.stringify(answers()) });
+      if (run === null)
+        return;
+      if (run.error)
+        return fail(run.error);
+      el('bmPass').value = '';
+      return follow(run.id);
+    }
+    var plan = await ask('planSetup', { answers: JSON.stringify(answers()) });
+    if (plan === null)
+      return;
+    if (plan.error)
+    {
+      var at = STEP_OF[plan.field];
+      if (at === undefined || at <= step)
+      {
+        if (at !== undefined && at < step)
+          go(at);
+        return fail(plan.error, plan.field);
+      }
+    }
+    else
+    {
+      el('plan').textContent = '';
+      plan.steps.forEach(function (t) { el('plan').appendChild(make('li', t)); });
+      el('planWarn').textContent = '';
+      plan.warnings.forEach(function (t) { el('planWarn').appendChild(make('div', t, 'note warn')); });
+    }
+    go(step + 1);
+  }
+  finally
+  {
+    el('next').disabled = step === 4 && !info.alive;
+  }
+}
+
+/* Shows the log of a request until it is finished */
+async function follow(id)
+{
+  go(5);
+  show('runNav', false);
+  el('runTitle').textContent = 'Working ...';
+  el('runNote').className = 'note';
+  el('runNote').textContent = 'You can leave this page; the work goes on.';
+  el('log').textContent = '';
+  while (true)
+  {
+    var r = await ask('getSetupRun&id=' + id, null, true);
+    if (r === null && !el('login').hidden)
+      return;
+    if (r && r.log !== undefined)
+    {
+      var end = el('log').scrollHeight - el('log').scrollTop - el('log').clientHeight < 40;
+      el('log').textContent = r.log || 'Waiting for the setup program ...';
+      if (end)
+        el('log').scrollTop = el('log').scrollHeight;
+      if (['done', 'failed', 'expired'].indexOf(r.state) >= 0)
+        return finished(r);
+      if (r.age > 120)
+        return finished({ state: 'failed', kind: r.kind, result: { error: 'The setup program stopped answering.' } });
+    }
+    await new Promise(function (ok) { timer = setTimeout(ok, 1000); });
+  }
+}
+
+function finished(r)
+{
+  var res = r.result || {};
+  var problems = res.problems || [];
+  if (r.kind === 'detect')
+  {
+    showFound(r);
+    return;
+  }
+  show('runNav', true);
+  show('reboot', !!res.reboot);
+  show('undo', r.kind === 'apply' && r.state === 'done');
+  if (r.state !== 'done')
+  {
+    el('runTitle').textContent = 'It did not work';
+    el('runNote').className = 'note error';
+    el('runNote').textContent = r.state === 'expired' ? 'The setup program did not take the request up. Nothing was changed.' : (res.error || 'See the log.');
+  }
+  else if (problems.length > 0)
+  {
+    el('runTitle').textContent = 'Saved, but not everything runs';
+    el('runNote').className = 'note warn';
+    el('runNote').textContent = '';
+    problems.forEach(function (p) { el('runNote').appendChild(make('div', p)); });
+  }
+  else
+  {
+    el('runTitle').textContent = res.reboot ? 'Done. Restart the Pi to finish' : 'Done';
+    el('runNote').textContent = res.reboot ? 'The boot settings have changed. The services start after the restart.'
+                                 : (r.kind === 'undo' ? 'The setup from before is back.' : 'Everything is running.');
+  }
+}
+
+/* The result of the search for a modem, above the list of modems */
+async function showFound(r)
+{
+  var list = (r.result && r.result.found) || [];
+  go(0);
+  el('found').textContent = '';
+  if (list.length === 0)
+    el('found').appendChild(make('div', (r.result && r.result.error) || 'No modem answered. Check the cable and the power, or choose the modem by hand.', 'note warn'));
+  list.forEach(function (f, i)
+  {
+    var box = make('div', 'Found: ' + info.modems[f.modem].label + (f.port ? ' on ' + f.port + ' at ' + f.baud + ' baud' : '') + '. It says "' + f.text + '".', 'note');
+    if (list.length > 1)
+    {
+      var b = make('button', 'Use this one', 'second');
+      b.type = 'button';
+      b.onclick = function () { pickModem(f.modem, f.baud, f.port); };
+      box.appendChild(make('div')).appendChild(b);
+    }
+    el('found').appendChild(box);
+    if (i === 0)
+      pickModem(f.modem, f.baud, f.port);
+  });
+}
+
+async function undo()
+{
+  if (!confirm('Go back to the setup from before? The services stop and start again.'))
+    return;
+  fail('');
+  var run = await ask('startSetup', { kind: 'undo' });
+  if (run && run.error)
+    fail(run.error);
+  else if (run)
+    follow(run.id);
+}
+
+el('detect').onclick = async function ()
+{
+  fail('');
+  var run = await ask('startSetup', { kind: 'detect' });
+  if (run && run.error)
+    fail(run.error);
+  else if (run)
+    follow(run.id);
+};
+el('undo').onclick = undo;
+el('again').onclick = function () { fail(''); start(); };
+el('reboot').onclick = async function ()
+{
+  if (!confirm('Restart the Pi now?'))
+    return;
+  var r = await ask('serviceAction', { unit: 'system', action: 'reboot' });
+  if (r && r.error)
+    fail(r.error);
+  else if (r)
+  {
+    el('runNote').className = 'note';
+    el('runNote').textContent = 'The Pi restarts. The dashboard is back in about a minute.';
+    show('runNav', false);
+  }
+};
+el('back').onclick = function () { fail(''); go(step - 1); };
+el('next').onclick = next;
+el('mode').onchange = duplex;
+el('port').oninput = pins;
+document.addEventListener('keydown', function (e)
+{
+  if (e.key === 'Enter' && e.target.tagName === 'INPUT' && el('login').hidden && step < 4 && !el('next').disabled)
+  {
+    e.preventDefault();
+    next();
+  }
+});
+start();
+</script>
+</body>
+</html>

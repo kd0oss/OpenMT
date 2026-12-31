@@ -1,0 +1,19 @@
+# /etc/systemd/system/openmt-setup.service
+# Runs as root: it carries out what the setup page of the dashboard (setup.html) asks for.
+[Unit]
+Description=OpenMT Setup
+After=network.target mariadb.service
+Wants=mariadb.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/home/pi/OpenMT/tools/setup
+ExecStart=/usr/bin/php /home/pi/OpenMT/tools/setup/setup.php --daemon
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

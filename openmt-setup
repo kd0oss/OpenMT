@@ -1,0 +1,38 @@
+#!/bin/sh
+# OpenMT setup wizard
+# Created by Rick KD0OSS
+#
+#   sudo ./openmt-setup            first installation, or change of the modem and other settings
+#   ./openmt-setup --help          the other uses
+#
+# The work is done by tools/setup/setup.php; this script only makes sure that PHP is there.
+
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd) || exit 1
+
+case "$1" in
+    -h|--help)
+        cat <<'TEXT'
+sudo ./openmt-setup                    ask the questions and carry them out
+     ./openmt-setup --status           show the present setup
+     ./openmt-setup --dry-run          ask the questions, change nothing
+sudo ./openmt-setup --detect           look for a modem
+sudo ./openmt-setup --undo             put back the setup of before the last change
+sudo ./openmt-setup --rebuild          compile the programs again as well (after an update)
+sudo ./openmt-setup --base             only install or update the database, the dashboard and the root services
+sudo ./openmt-setup --answers FILE     take the answers from a JSON file (--yes: do not ask, --dry-run: only show)
+TEXT
+        exit 0 ;;
+esac
+
+if ! command -v php >/dev/null 2>&1 || ! php -m | grep -qi '^mysqli$'
+then
+    if [ "$(id -u)" -ne 0 ]
+    then
+        echo "PHP is not installed yet. Run:  sudo ./openmt-setup" >&2
+        exit 1
+    fi
+    echo "Installing PHP, which this wizard and the dashboard need ..."
+    apt-get update && apt-get install -y php-cli php-mysql || exit 1
+fi
+
+exec php "$here/tools/setup/setup.php" "$@"
