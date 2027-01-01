@@ -833,7 +833,7 @@ static char* dirRead(int fd, const char* marker, size_t* len)
         FD_SET(fd, &rfds);
         if (select(fd + 1, &rfds, NULL, NULL, &tv) <= 0)
             break;
-        if (n + 2048 > cap)
+        if (n + 2048 >= cap)                    /* one more for the zero at the end */
         {
             if (cap >= DIR_LIST_MAX)
                 break;
